@@ -1,57 +1,204 @@
 """Build Matchbox_BOM.xlsx: raw materials for the manually tuned L-network
 plasma matchbox (RF-BOM-13M56-001, Section E), in the same column format as
 BOM_plasma_chamber_updated_quantities.xlsx (System | item | Specification |
-quantity | cost( 1 qty ) | link)."""
+quantity | cost( 1 qty ) | link), plus a price-source note per row.
+
+Prices and links come from web search results on 29 Sep 2026. The shop pages
+themselves could not be opened from the build environment, so every price
+must be re-checked on the linked page before ordering."""
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 S = "E. Matchbox"
-# (item, specification, quantity, cost per qty (None = quote needed), link / shop)
-USD = "$C$1"
+
+# (item, specification, quantity, cost of 1 qty in Rs (None = quote only), link, price note)
+# Every link is an Indian seller or an Indian marketplace.
 rows = [
-    ("E1: C_tune (shunt)", "GLVAC CKTB1500/4/85N1 vacuum variable capacitor (150-1500 pF, 4 kV, 85 A), needs 290-1150 pF; one end to chassis (confirm flange end with GLVAC)", 1, None, "https://www.glvac.com/products/product/vacuum-capacitor/variable-vacuum-capacitor/variable-vacuum-capacitor-details", "No price found. Other GLVAC CKTB models list at about US$1,236-2,873 (search result); request a quote. Alternative seller: https://pentalabs.com/products/cktb-series-variable-capacitors"),
-    ("E2: C_load (series)", "Comet CVUN-250AC/15-BAJA vacuum variable capacitor, 25-250 pF, 15 kV pk (needs 32-214 pF, 3.7 kV across, both ends live). GLVAC CKTB250/15/94N1 is the alternative", 1, "=449*" + USD, "https://mgs4u.com/product/250-pf-15-kv-peak-comet-cvun-250ac-15-baja-variable-vacuum-capacitor/", "US$449 on MGS4U, listed OUT OF STOCK; converted at the rate in C1. Page not opened (site blocked here)."),
-    ("E3: Coil former", "Insulating former (PTFE / PP / G10 tube), 38 mm coil diameter, long enough for 22 turns plus tap", 1, None, "https://www.beeplastic.com/collections/fr-4-g10-fiberglass-epoxy-sheets", "G10/FR4 supplier (India); tube size and price not confirmed"),
-    ("B4: Coil wire", "Bare copper wire, 2 mm, solid; about 3.5 m (22 turns x 38 mm Ø + leads) = about 0.1 kg. Quantity is in kg", 0.1, 645, "https://www.indiamart.com/proddetail/2mm-copper-wire-27155886948.html", "Rs 645/kg on IndiaMART (search result); minimum order likely larger. Silver plating not priced. Gauge for about 7 A rms is my estimate."),
-    ("Tap strap", "Bolted copper link with M4/M5 bolts and nuts, picks turn 12 (tap A) or turn 22 (tap B)", 2, None, "", "Make from offcut of the coil wire / copper strap; no listing"),
-    ("E4: Enclosure", "Grounded metal box, at least about 150 x 150 x 120 mm inside (coil 38 mm Ø plus about 40 mm clearance each side). Hammond 1550G (222x146x55) is too shallow", 1, None, "", "No suitable priced listing found. Reference: Hammond 1550Q is Rs 562.35 on element14 India but far too small."),
-    ("E7: Input connector", "N-type female, 4-hole flange panel mount, 50 ohm, nickel-plated brass (input only)", 1, 299, "https://www.tradeindia.com/products/n-female-4-holes-flange-panel-chassis-mount-connector-8501046.html", "Rs 299 (Netboon listing on TradeIndia, search result)"),
-    ("E5: Insulating shaft rod", "G10/FR4 fibreglass rod, about 1/4 in (6.35 mm), cut to length as insulated shaft extension", 2, None, "https://www.beeplastic.com/products/6-8-10-20-25-30-45mm-imported-fr4-insulating-rod", "India seller; price per rod not clear in search result. US option eplastics 0.312 in rod about US$4.48: http://www.eplastics.com/G10-FR4-Glass-Epoxy-Fiberglass-Rod"),
-    ("E5: Shaft couplers", "Insulating shaft coupler (or fit the G10 rod with set screws), 1/4 in bore, to suit CKTB shafts", 2, None, "", "Metal 6.35 mm couplers are common (about US$6.59 on eBay) but are not insulating; not used"),
-    ("E5: Knobs", "Panel knobs for 1/4 in (6.35 mm) shaft, insulating (plastic)", 2, None, "https://robu.in/product-category/mechanical-parts-and-tools/", "No exact listing found"),
-    ("E6: Lid interlock", "Normally-closed magnetic door sensor (MC-38 type) for the lid; low-current interlock only", 1, 35, "https://robu.in/product-tag/door-sensor/", "Rs 35 on Robu (search result); check its contact rating fits the interlock circuit"),
-    ("E8: Discharge stick", "Grounding / discharge stick with earthing lead", 1, None, "", "No listing found; can be made from an insulated rod and a resistor-limited earth lead"),
-    ("F5: Directional coupler", "Dual directional coupler, 50 ohm, forward and reflected outputs, at least 100 W at 13.56 MHz. Preferred: Fairview / EMC Shop DC1G-100 (10 kHz-1 GHz, 100 W) at US$2,975; cheaper: Precise RF DDC545 from US$260 (power and frequency rating NOT verified)", 1, "=260*" + USD, "https://preciserf.com/shop/ddc545-dual-directional-coupler/", "US$260 'from' price, unverified. Priced alternative: https://theemcshop.com/rf-test-equipment/dc1g-100-10-khz-1-ghz-100-watt-dual-directional-coupler/ (US$2,975). The on-board coupler CPL1 in the generator BOM may replace this."),
-    ("Standoffs (HV)", "Insulated standoffs (PTFE / ceramic) for E2 and the coil, rated for several kV", 4, None, "https://robu.in/product-category/mechanical-parts-and-tools/nuts-bolts-and-spacers/spacer-and-standoff/", "Only nylon M3 spacers found on Robu; HV-rated standoffs need a quote"),
-    ("Output strap", "Short wide copper strap (not in original BOM)", 1, None, "", "Cut from copper sheet / strap; no listing"),
-    ("Electrode feedthrough", "Chamber electrode feedthrough rated >=5 kV pk (not in original BOM)", 1, None, "", "Check the existing chamber part"),
-    ("Earth stud", "M6 earth stud with lug and star washers", 1, None, "", "Hardware store; no listing"),
-    ("Earth wire", "Green/yellow earth wire, 16 AWG, 0.5 m", 1, None, "", "Hardware store; no listing"),
-    ("Mounting hardware", "M3/M4 screws, nuts and washers", 1, None, "", "Hardware store; no listing"),
+    ("E1: C_tune (shunt)",
+     "Vacuum variable capacitor, 100-1000 pF, 5-10 kV (Gursons Enterprises, Delhi). Needs 290-1150 pF: add one "
+     "spare 120 pF 3 kV KEMET C1812C121JHGACTU from the generator BOM (Cs/Cp row, 6 spares) in parallel to reach "
+     "about 220-1120 pF. Sees about 100 V pk, 7 A rms; one end to chassis",
+     1, None, "https://www.tradeindia.com/products/vacuum-variable-capacitor-c489523.html",
+     "QUOTE ONLY: no price shown. Ask for the RF current rating (needs at least 7 A rms at 13.56 MHz) and shaft "
+     "diameter. For budgeting only: used Comet CVUN-1500AC/4 units (the GLVAC CKTB1500/4/85N1 equivalent) sell "
+     "abroad for about US$220-250."),
+    ("E2: C_load (series)",
+     "Vacuum variable capacitor, needs 32-214 pF and at least 5 kV pk (3.7 kV across, both ends live). "
+     "Schematic parts: GLVAC CKTB250/15/94N1 or Comet CVUN-250AC/15-BAJA (25-250 pF, 15 kV)",
+     1, None, "https://www.indiamart.com/proddetail/vacuum-variable-capacitor-6478140448.html",
+     "QUOTE ONLY: Arun Engineers & General Suppliers (Delhi) lists vacuum variable capacitors with no price; send "
+     "them the 25-250 pF, 15 kV spec. For budgeting only: used CVUN-250AC/15 units sell abroad for about US$130-170."),
+    ("E3: Coil former",
+     "Clear acrylic tube, 38 mm OD x 30 mm ID x 300 mm (cut to about 110 mm)",
+     1, 599, "https://www.amazon.in/Hanture-Acrylic-Length-Plexiglass-Lucite/dp/B095X41S4V",
+     "Rs 599 (MRP Rs 999). 38 mm OD makes the coil about 40 mm across, about 10 % more inductance than the 38 mm "
+     "design, so re-find the taps. Acrylic is lossier than PTFE at kV RF: if it warms, use it only as a winding "
+     "mandrel and support the coil on PTFE strips cut from the PTFE rod below."),
+    ("B4: Coil wire",
+     "Bare copper wire, 99.9 %, 2 mm (14 gauge), 5 m (POWER HUB). Coil needs about 3.5 m (22 turns at about 40 mm plus leads)",
+     1, 525, "https://www.amazon.in/copper-wire-2mm/s?k=copper+wire+2mm",
+     "Rs 525 for 5 m (MRP Rs 999). Link is the Amazon.in search page: pick the POWER HUB 2 mm, 5 m listing. "
+     "Bulk option: 2 mm copper wire Rs 645/kg on IndiaMART (https://www.indiamart.com/proddetail/2mm-copper-wire-27155886948.html)."),
+    ("Tap strap + output strap",
+     "Copper flat bar, 99 % pure, 3 mm x 15 mm x 250 mm (VAKOOBA). One bar cut into the 2 tap straps, one bar for "
+     "the short output strap to the chamber electrode",
+     2, 580, "https://www.amazon.in/VAKOOBA-pure-Copper-250mm-Strip/dp/B07XRWCZ5D",
+     "Rs 580 each (MRP Rs 2,000). No 1 mm strip was found on an Indian shop with a price; 3 mm is stiffer but fine "
+     "for short bolted straps. Longer strap: copper strip Rs 1,500/kg on IndiaMART "
+     "(https://www.indiamart.com/proddetail/copper-strips-for-electrical-23251100948.html)."),
+    ("E4: Enclosure",
+     "Sheet-metal enclosure, 300 (H) x 300 (W) x 150 (D) mm, 1.2 mm MS, powder coated. Gives the 40 mm coil at "
+     "least one coil diameter (about 40 mm) to walls and lid",
+     1, 1400, "https://www.indiamart.com/proddetail/sheet-metal-enclosure-box-300mm-h-x-300mm-w-x-150mm-d-1-2mm-thickness-ms-powder-coated-2849753613748.html",
+     "Rs 1,400 per piece. Scrape the powder coat at the earth stud, N connector and lid so the box is one continuous "
+     "ground. The Hammond 1550G in the generator BOM (55 mm deep) is too shallow for the coil."),
+    ("E7: Input connector",
+     "N-type female, 4-hole flange panel mount, 50 ohm (pack of 2). Input only; the output goes by strap, not coax",
+     1, 495, "https://netboon.com/product/n-female-4-holes-flange-panel-chassis-mount-connector/",
+     "Rs 495 per pack of 2 (Netboon, Bhopal; price from RF_Generator_Parts_List.xlsx row J3). The J3 pack already "
+     "has one spare connector: if you use it, this row costs nothing."),
+    ("W2: Coax cable",
+     "RG-58 coaxial cable, N male to N male, 50 ohm, 1 m. Second hop: F5 meter to matchbox input (W1 in the "
+     "generator BOM covers amplifier to F5)",
+     1, 399, "https://netboon.com/product/rg58-coaxial-cable-with-n-male-to-n-male-connector/",
+     "Rs 399 (Netboon; price from RF_Generator_Parts_List.xlsx row W1)."),
+    ("F5: Power / SWR meter",
+     "RF power / SWR meter, 1.8-520 MHz, 0-200 W (4/20/200 W ranges), forward and reflected, SO-239 connectors, "
+     "insertion loss under 0.3 dB (Caltronix)",
+     1, 20000, "https://www.indiamart.com/proddetail/vhf-rf-swr-power-meter-4920454612.html",
+     "Rs 20,000 per piece. It shows forward and reflected power but has no electrical output; the reflected-power "
+     "trip that folds the main rail uses the on-board coupler CPL1 already in the generator BOM."),
+    ("F5 adapters",
+     "Adapter, N female to UHF PL-259 male, 50 ohm (connects the N-N cables to the meter's SO-239 sockets)",
+     2, None, "https://www.indiamart.com/netboon/",
+     "QUOTE ONLY: no Indian listing with a price was found for this exact adapter. Netboon lists N-UHF adapters "
+     "(N male-UHF male and N female-UHF female, Rs 377-388 per pack of 2) but not this one; ask Netboon or Caltronix "
+     "to supply the meter with N adapters."),
+    ("E5: Insulated shafts",
+     "Epoxy glass-fibre (FR4 type) rod, 6 mm, cut to length between capacitor and front panel (the insulating part of each shaft)",
+     1, 155, "https://www.indiamart.com/proddetail/epoxy-resin-fiberglass-rods-15237310612.html",
+     "Rs 155 per kg (quantity is 1 kg; the seller's minimum order may be higher). Two shafts need only about 0.4 m."),
+    ("E5: Shaft couplers",
+     "Aluminium flexible shaft coupling, 6.35 mm (capacitor shaft, 1/4 in) to 6 mm (fibreglass rod), 19 mm OD x 25 mm",
+     2, 83, "https://www.flyrobo.in/6mm-x-6.35mm-aluminum-flexible-shaft-coupling",
+     "Rs 83 each (MRP Rs 149). Metal is fine here: it sits on the capacitor side and the fibreglass rod provides "
+     "the insulation. Check the Indian capacitors' shaft size first."),
+    ("E5: Knobs",
+     "Bakelite knob, 31 mm, for 6 mm shaft, with grub screw (fits the fibreglass rod)",
+     2, 62, "https://www.sunrom.com/p/31mm-bakelite-knob-for-for-6mm-shaft-encoders-pots",
+     "Rs 62 each (1-49 pcs), Sunrom, Ahmedabad."),
+    ("E5: Panel bearings",
+     "Flanged ball bearing F696ZZ, 6 mm bore x 15 mm OD x 5 mm; supports each 6 mm rod in the front panel",
+     2, 32, "https://robokits.co.in/3d-printer/accessories/f696zz-flanged-shielded-deep-groove-ball-bearing",
+     "Rs 32 each, RoboKits India. Optional: a plain drilled hole also works."),
+    ("E6: Lid interlock",
+     "MC-38 magnetic door switch, normally closed, 100 mA / 200 V DC",
+     1, 35, "https://robu.in/product/mc-38-wired-door-window-sensor-magnetic-switch-home-alarm-system/",
+     "Rs 35, Robu. 100 mA rating: wire it into the driver enable / supply shut-down input, not in series with the 61.5 V rail."),
+    ("E8: Discharge stick",
+     "Fibreglass earth discharge rod with earthing lead (11 kV and up)",
+     1, 1400, "https://www.indiamart.com/proddetail/discharge-rods-8404983773.html",
+     "Rs 1,400 per unit."),
+    ("HV standoffs + coil supports",
+     "PTFE (Teflon) rod, 20 mm OD x 1 m. Cut 4 standoffs of about 50 mm for E2 and the coil, drill and tap M4 at "
+     "both ends; the rest makes coil support strips and spares",
+     1, 1560, "https://www.amazon.in/Invento-Teflon-Smooth-1000mm-Projects/dp/B07FYD9TDY",
+     "Rs 1,560. Alternative: porcelain standoff insulators, 11 kV, Rs 36 each but minimum order 50 "
+     "(https://www.indiamart.com/twintrackengineering/porcelain-standoff-insulator.html)."),
+    ("Earth stud",
+     "M6 x 20 mm bolt and nut set (20 pcs); one bolt is the earth stud, others for lug connections",
+     1, 107, "https://robu.in/product/easymech-m6x20mm-chhd-bolt-and-nut-set-20pcs/",
+     "Rs 107, Robu, listed OUT OF STOCK. In stock: M6 x 15 mm socket-head set, 12 pcs, Rs 230 "
+     "(https://robu.in/product/easymech-set-of-m6-x-15mm-socket-head-cap-allen-bolt-and-nut-12-pcs/)."),
+    ("Earth wire",
+     "Green/yellow earthing wire, 1.5 sq mm; bonds chamber wall and enclosure to the earth stud (quantity in metres)",
+     2, 20, "https://www.indiamart.com/proddetail/yellow-green-earthing-wire-2853040235955.html",
+     "Rs 20 per metre (seller may sell only full rolls)."),
+    ("Mounting screws",
+     "M4 x 16 mm bolt, nut and washer set (20 pcs) for standoffs, capacitor flanges and connector",
+     1, 38, "https://robu.in/product/easymech-m4-x-16mm-chhd-bolt-nut-and-washer-set-20-pcs/",
+     "Rs 38, Robu."),
+    ("Mounting washers",
+     "M4 stainless-steel plain washers (50 pcs)",
+     1, 141, "https://robu.in/product/easymech-m4-ss-plain-washer-50pcs/",
+     "Rs 141, Robu."),
 ]
+
+# Buy only if the chamber does not already have a suitable part
+optional = [
+    ("Electrode feedthrough (only if the chamber lacks one)",
+     "Vacuum electrical feedthrough, KF40 flange (Sri Divya Enterprises, Bengaluru). The electrode can reach "
+     "about 5 kV pk, so it must be rated 10 kV or more and carry about 7 A rms at 13.56 MHz",
+     1, 7500, "https://www.indiamart.com/sri-divyaenterprises/vacuum-electrical-feed-through.html",
+     "Rs 7,500 per piece; its voltage rating is not stated, so confirm before ordering. M.S. Enterprises "
+     "(Secunderabad) makes HV feedthroughs up to 20 kV, quote only "
+     "(https://www.indiamart.com/ms-enterprises-telangana/high-vacuum-feedthrough.html). Check the chamber's "
+     "existing feedthrough first."),
+]
+
+thin = Side(style="thin", color="999999")
+box = Border(top=thin, bottom=thin, left=thin, right=thin)
+wrap = Alignment(wrap_text=True, vertical="top")
 
 wb = Workbook()
 ws = wb.active
 ws.title = "Matchbox BOM"
+ws.append([None, "Plasma matchbox (RF-BOM-13M56-001, Section E): raw materials, Indian sellers only"])
+ws.cell(1, 2).font = Font(bold=True)
 hdr = ["System", "item", "Specification", "quantity", "cost( 1 qty )", "link", "Price source / notes"]
-ws.append([None, "USD to INR rate", 96.17, None, None, None, "Rate used in RF_Generator_Parts_List.xlsx (Trading Economics, 28 Sep 2026)"])
 ws.append(hdr)
-thin = Side(style="thin", color="999999")
 for c in ws[2]:
     c.font = Font(bold=True)
     c.fill = PatternFill("solid", fgColor="D9D9D9")
-    c.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+    c.border = box
+
+
+def put(r):
+    ws.append([S, *r])
+    for c in ws[ws.max_row]:
+        c.alignment = wrap
+        c.border = box
+    ws.cell(ws.max_row, 5).number_format = "#,##0.00"
+
+
+first = ws.max_row + 1
 for r in rows:
-    ws.append([S, r[0], r[1], r[2], r[3], r[4], r[5]])
+    put(r)
 last = ws.max_row
-for row in ws.iter_rows(min_row=3, max_row=last):
-    for c in row:
-        c.alignment = Alignment(wrap_text=True, vertical="top")
-        c.border = Border(top=thin, bottom=thin, left=thin, right=thin)
-ws.cell(last + 2, 3, "Total of priced items only (Rs, before shipping and GST)").font = Font(bold=True)
-ws.cell(last + 2, 5, f"=SUMPRODUCT(D3:D{last},E3:E{last})")
-ws.cell(last + 4, 3, "Costs are in Rs. Blank cost = no price found; get a quote. Links come from web search results; shop pages were not opened (site access blocked here), so check each before ordering.")
-for col, w in zip("ABCDEFG", (14, 24, 80, 10, 14, 50, 70)):
+
+ws.append([])
+ws.append([None, "Optional"])
+ws.cell(ws.max_row, 2).font = Font(bold=True)
+ofirst = ws.max_row + 1
+for r in optional:
+    put(r)
+olast = ws.max_row
+
+ws.append([])
+tot = [
+    ("Total of priced rows, main list (Rs, before shipping and GST; E1, E2 and the F5 adapters are quote-only and not included)", f"=SUMPRODUCT(D{first}:D{last},E{first}:E{last})"),
+    # first total lands two rows below the optional block (one blank row between)
+    ("Total including optional items (Rs)", f"=E{olast + 2}+SUMPRODUCT(D{ofirst}:D{olast},E{ofirst}:E{olast})"),
+]
+for label, f in tot:
+    ws.append([None, None, label, None, f])
+    ws.cell(ws.max_row, 3).font = Font(bold=True)
+    ws.cell(ws.max_row, 5).font = Font(bold=True)
+    ws.cell(ws.max_row, 5).number_format = "#,##0.00"
+
+ws.append([])
+for note in (
+    "cost( 1 qty ) is in Rs for one unit or one pack as described in Specification. A blank cost means the seller shows no price (quote only).",
+    "Prices and links come from web search results on 29 Sep 2026. The shop pages could not be opened from the build "
+    "environment, so re-check each price and stock status on the linked page before ordering.",
+    "E1 and E2 are the costliest parts and have no public Indian price: get quotes before fixing the budget. "
+    "Test them on arrival (capacitance range, smooth rotation, no vacuum loss).",
+):
+    ws.append([None, None, note])
+    ws.cell(ws.max_row, 3).alignment = wrap
+
+for col, w in zip("ABCDEFG", (14, 26, 70, 10, 14, 50, 80)):
     ws.column_dimensions[col].width = w
+ws.freeze_panes = "A3"
 wb.save("Matchbox_BOM.xlsx")
-print("saved", last - 2, "rows")
+print("saved", len(rows), "main rows +", len(optional), "optional")
