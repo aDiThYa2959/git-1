@@ -1,0 +1,126 @@
+* =====================================================================
+* 13.56 MHz ZVS Class-D half bridge -- EPC2051 GaN study deck
+*   ideal 0/5 V gate drive (stands in for a GaN half-bridge driver IC)
+*     -> 2 x EPC2051 + optional linear C across each switch
+*       -> SAME Cs/Ls/Cp network and 50 ohm load as fullchain_13m56_B.cir
+*
+* Derived from fullchain_13m56_B.cir (2026-09-27). What changed:
+*   - IRF530N -> EPC2051 model built from its datasheet (typ values):
+*   EPC2051 datasheet (typ): 100 V, VGS(th) 1.4 V, RDS(on) 25 mOhm @ VGS=5 V,
+*     CISS 224 pF, CRSS 1 pF, COSS 86 pF @ 50 V, QOSS 7.3 nC @ 50 V (max 11),
+*     QGD 0.3 nC, RG 0.8 ohm, QRR 0, VGS +6/-4 V, RthJA 92 C/W, RthJC 3.8 C/W.
+*     Coss(v) fit: 300 pF @ 0 V (shape assumed), 86 pF @ 50 V, Qoss 7.3 nC.
+*     Cgd fit is approximate (gives ~0.2 nC of the 0.3 nC QGD).
+*     No body diode: reverse (3rd-quadrant) conduction comes from the channel.
+*   - Class-E driver + gate transformers REMOVED. Each gate is driven by an
+*       ideal 0/5 V pulse with 1 ns edges and dead time TDEAD (50% points),
+*       through RG_EXT + 0.8 ohm internal RG, referenced to its own source.
+*       A real driver IC adds its own loss -- not modelled here.
+*   - Package/loop inductance cut from 5 nH per lead (TO-220) to
+*       0.4 nH drain / 0.2 nH source (chip-scale part, tight layout).
+*   - CEXT = linear (C0G) capacitor across each switch at the PCB (not fitted).
+*   - Ls 548.4n -> 570n and VDC 59.3 -> 61.5 V: GaN delivers ~120 W at the
+*       original settings; the extra Ls brings output back to ~99 W AND makes
+*       the bridge load inductive enough to finish the ZVS swing.
+* Everything downstream of the switch node is unchanged.
+*
+* PRE-CHECKED IN NGSPICE 42 (2026-09-27), not yet run in LTspice. The same
+* ngspice setup reproduced the original IRF530N deck's LTspice numbers to
+* within ~0.3 W / 0.15 pt eta / 0.05 ns / 0.5 V. Ideal gate driver, 25 C RDS(on).
+*                         typical Qoss        datasheet-max Qoss (x1.5)
+*   Pout                  99.8 W              97.8 W
+*   eta (excl. driver IC) 93.9 %              94.1 %     (IRF530N deck: 88.1 %)
+*   Vds at turn-on        -0.5 V  (full ZVS)  -0.5 V  (full ZVS)
+*   reverse conduction    3.0 ns / 0.22 W     ~0 ns
+*   peak dv/dt at mid     18.3 V/ns           12.9 V/ns
+*   max Vds               65.6 V              61.8 V     (100 V part)
+*   channel loss, 2 dev   0.72 W              0.48 W     (~0.36 W per die)
+* =====================================================================
+.param VDC=61.5 FR=1.356e7 TPER={1/FR}
+.param TDEAD=8n TRG=1n VGD=5 RG_EXT=1.0
+.param CEXT=0p
+.param VTH=1.4 KH=9.26 RSER=0.010
+.param LD=0.4n LS=0.2n CGS=223p
+* Coss(v) = CO_C0 + CO_A/(1+|v|/CO_V0)    fit: 300 pF @0 V, 86 pF @50 V, Qoss(50 V) = 7.30 nC
+.param CO_C0=16.317p CO_A=283.683p CO_V0=16.281
+* Cgd(v)  = GD_C0 + GD_A/(1+|v|/GD_V0)    fit: 1 pF @50 V, Qgd(0-50 V) ~ 0.2 nC
+.param GD_C0=0.30p GD_A=117.0p GD_V0=0.30
+* charge functions Q(v) = integral of C(v) dv (odd, charge-conserving)
+.func QOSS(v) {CO_C0*v + sgn(v)*CO_A*CO_V0*ln(1+abs(v)/CO_V0)}
+.func QGD(v)  {GD_C0*v + sgn(v)*GD_A*GD_V0*ln(1+abs(v)/GD_V0)}
+* drain-source part of Coss = Coss - Cgd (gate held by the driver)
+.func QDS(v)  {QOSS(v) - QGD(v)}
+* continuous square-law channel incl. 3rd-quadrant conduction (as in the B deck)
+.func IDS(kh,u,vds) {kh*(max(u,0)*max(u,0) - max(u-vds,0)*max(u-vds,0))}
+
+*==================== GATE DRIVE (ideal 0/5 V, dead time TDEAD) =========
+Vgh drvh ms1 PULSE(0 {VGD} 0 {TRG} {TRG} {TPER/2-TDEAD-TRG} {TPER})
+Vgl drvl ms2 PULSE(0 {VGD} {TPER/2} {TRG} {TRG} {TPER/2-TDEAD-TRG} {TPER})
+Rgh drvh gg1 {RG_EXT+0.8}
+Rgl drvl gg2 {RG_EXT+0.8}
+
+*==================== HALF BRIDGE (2 x EPC2036) ========================
+Vsup vdd 0 PWL(0 0 0.3u 0 2.0u {VDC})
+Cbyp vdd 0 0.47u
+* ---- Q1 high side: drain vq1 (PCB node vdd), source ms1 (PCB node mid)
+Lp1a vdd vq1 {LD}
+Rp1a vdd vq1 10
+Lq1a ms1 mid {LS}
+Rq1a ms1 mid 10
+Vch1 vq1 x1 DC 0
+Rch1 x1 y1 {RSER}
+Bch1 y1 ms1 I=IDS({KH}, V(gg1,ms1)-{VTH}, V(y1,ms1))
+Bco1 vq1 ms1 I=ddt(QDS(V(vq1,ms1)))
+Bcgd1 vq1 gg1 I=ddt(QGD(V(vq1,gg1)))
+Cgs1 gg1 ms1 {CGS}
+*Cx1 vdd mid {CEXT}   (CEXT not fitted in this variant)
+* ---- Q2 low side
+Lp2a mid vq2 {LD}
+Rp2a mid vq2 10
+Lq2a ms2 0 {LS}
+Rq2a ms2 0 10
+Vch2 vq2 x2 DC 0
+Rch2 x2 y2 {RSER}
+Bch2 y2 ms2 I=IDS({KH}, V(gg2,ms2)-{VTH}, V(y2,ms2))
+Bco2 vq2 ms2 I=ddt(QDS(V(vq2,ms2)))
+Bcgd2 vq2 gg2 I=ddt(QGD(V(vq2,gg2)))
+Cgs2 gg2 ms2 {CGS}
+*Cx2 mid 0 {CEXT}   (CEXT not fitted in this variant)
+
+*==================== OUTPUT NETWORK (unchanged) =======================
+Cs   mid n1  381.9p
+Rcs  n1  n1a 0.030735
+Ls   n1a n2  570n
+* was 548.4n in fullchain_13m56_B.cir
+Rls  n2  n3  0.23362
+Vsen n3  n3s DC 0
+Cpar n3s 0   731.1p
+Rload n3s 0  50.0
+
+.ic v(mid)=0 v(n1)=0 v(n1a)=0 v(n2)=0 v(n3)=0 v(n3s)=0 v(gg1)=0 v(gg2)=0 v(ms1)=0 v(ms2)=0
+.options reltol=2e-4 abstol=1e-10 vntol=1e-6 chgtol=1e-14 method=gear itl4=500 trtol=3 gmin=1e-12
+.options plotwinsize=0
+.save v(gg1,ms1) v(gg2,ms2) v(mid) v(vq1,ms1) v(vq2,ms2) v(n3s) i(vsup) i(vgh) i(vgl) v(drvh,ms1) v(drvl,ms2) i(vsen) i(vch1) i(vch2)
+.tran 0.02n 6.0e-06 5.75e-06 0.02n uic
+
+*==================== MEASUREMENTS (LTspice rebases time to 0 at Tstart) ===
+* window = exactly 3 RF periods: 0 .. 3*73.7463 ns
+.meas TRAN Vout_rms RMS V(n3s) FROM 0 TO 2.2123890e-7
+.meas TRAN Pout PARAM (Vout_rms*Vout_rms)/50
+.meas TRAN Isup_avg AVG I(Vsup) FROM 0 TO 2.2123890e-7
+.meas TRAN Pmain PARAM abs(Isup_avg)*{VDC}
+.meas TRAN PgH AVG -V(drvh,ms1)*I(Vgh) FROM 0 TO 2.2123890e-7
+.meas TRAN PgL AVG -V(drvl,ms2)*I(Vgl) FROM 0 TO 2.2123890e-7
+.meas TRAN Pgate PARAM PgH+PgL
+.meas TRAN Eta_pct PARAM 100*Pout/(Pmain+Pgate)
+* switch voltage at the instant each gate crosses VTH on its way up (ZVS check;
+* a small NEGATIVE value = swing completed, channel conducting in reverse)
+.meas TRAN Vds_on_hi FIND V(vq1,ms1) WHEN V(gg1,ms1)=VTH RISE=1
+.meas TRAN Vds_on_lo FIND V(vq2,ms2) WHEN V(gg2,ms2)=VTH RISE=1
+* worst drain-source voltage (EPC2036: 100 V continuous) and gate excursions (+6/-4 V)
+.meas TRAN Vds_max_hi MAX V(vq1,ms1)
+.meas TRAN Vds_max_lo MAX V(vq2,ms2)
+.meas TRAN Vgs_max_lo MAX V(gg2,ms2)
+.meas TRAN Vgs_min_lo MIN V(gg2,ms2)
+* peak switching-node dv/dt: add trace d(V(mid)) in the waveform viewer
+.end

@@ -1,0 +1,401 @@
+* =====================================================================
+* FULL CHAIN -- 13.56 MHz / 100 W RF generator
+*   Class-E gate driver (CSD19538Q3A, 2.634 V rail)
+*     -> 2 gate transformers, 12T:3T, PRIMARIES IN PARALLEL
+*       -> ZVS Class-D half bridge (2 x IRF530N, 59.3 V)
+*         -> Ls/Cs/Cp matching network -> 50 ohm
+*
+* Method: S.-A. El-Hamamsy, IEEE Trans. Power Electron. 9(3), May 1994.
+*
+* ---------------------------------------------------------------------
+* VARIANT Ls560 (2026-09-27) -- only two values changed vs fullchain_13m56_B:
+*   Ls  548.4n -> 560n   bridge load 4.94+j1.44 (+16 deg) -> 4.94+j2.43 (+26 deg)
+*   VDC 59.3   -> 63.2 V restores ~99 W (|Z| rose, and P goes as VDC^2)
+* Pre-checked in ngspice 42 on a converted copy of this deck (that copy
+* reproduced the original LTspice result to within 0.3 W, 0.13 pt eta,
+* 0.05 ns dead time and 0.5 V turn-on voltage):
+*                        original (548.4n, 59.3 V)   this variant
+*   Pout / eta           99.3 W / 88.2 %             99.6 W / 88.6 %
+*   Vds at turn-on       10.3-10.9 V                 6.8 V
+*   dead time            6.95 / 6.99 ns              7.60 / 7.65 ns
+*   peak dv/dt at mid    12.8 V/ns                   15.7 V/ns
+*   body-diode current   ~4 mA pk                    ~4 mA pk
+* Going further does not reach full ZVS: at 565n / 65.5 V the turn-on
+* voltage only falls to 6.1 V, and from 570n the body diode starts to
+* conduct (1.7 A pk). The IRF530N's Coss + Cgd rise steeply below ~10 V,
+* so the last few volts need far more current than the tank carries.
+* The VERIFIED RESULT block below is for the ORIGINAL point -- re-run
+* this deck in LTspice to confirm the numbers above.
+* ---------------------------------------------------------------------
+* Every non-linearity that matters is modelled:
+*   - IRF530N  Coss(v) and Crss(v) fitted to datasheet Fig 5
+*   - CSD19538Q3A Coss(v) pinned to Coss(50V)=80 pF AND Qoss(50V)=12.3 nC
+*   - Cgd ohmic-region plateau (this is what distorts the gate waveform)
+*   - package lead inductance, coupled transformers with k = 0.97
+*   - body diodes with TT = 60 ns, so over-discharge would show as
+*     reverse-recovery shoot-through rather than being hidden
+*
+* U1'S OWN SUPPLY, 2026-09-19: U1 (UCC27511A) previously had no documented
+* VDD -- Vg3's 10 V amplitude implied an undocumented ~10-12 V tap that
+* was never in the BOM. Resolved by running U1 off the EXISTING 6 V rail
+* (F3 buck output, the same node already feeding F2 and the logic rail)
+* instead of adding a new supply. VG3PK below is Q3's own gate-drive
+* amplitude, i.e. U1's output swing -- now 6 V instead of the old
+* hardcoded 10 V. See the BOM (U1 / F3) and rf_design_record.html for the
+* supply-side reasoning.
+*
+* VERIFIED RESULT, dead-time-matched, VG3PK=6 (LTspice 26.0.2, VRPK=2.634,
+* RG1=2.125, RG2=2.0 -- VRPK retrimmed from the VG3PK=10 point below using
+* the project's own measured sensitivity matrix (rf_design_record.html,
+* "Sensitivities" table: dVRPK -2.86/-2.54 ns per V, dRG1 -1.87/+3.68 ns
+* per ohm on dt_hi2lo/dt_lo2hi), then CONFIRMED by a real LTspice run):
+*   dt_hi2lo 7.00233 ns | dt_lo2hi 6.97567 ns  (26.7 ps apart, both ~7.00 ns
+*     -- a tighter hi/lo match than the old VG3PK=10 point's 51 ps)
+*   gate drive 7.267 / 7.310 V pk (Q1/Q2) -- within 2-3 mV of the VG3PK=10
+*     point; RG1 did not need to move, only VRPK did
+*   Class-E drain peak (Ved_pk) 8.612 V
+*   Pout 99.02 W | Pmain 110.58 W | Pdriver 1.84 W | overall eta 88.09 %
+*     -- all within 0.03 W / 0.02 percentage points of the VG3PK=10 result;
+*     closing the undocumented-supply gap cost nothing measurable
+*   (Pdriver/eta corrected -- the .meas line had a hardcoded 2.8 V rail; see
+*    the BUGFIX note next to .meas Pdriver near the bottom of this file)
+*
+* dv/dt AT v(mid): the number the Faraday-shield requirement in the vendor
+* spec is based on. The design record's "~7 V/ns" was only VDC/dead_time
+* (59.3 V / ~7 ns), an average over the whole dead-time window -- the real
+* instantaneous peak (at mid-swing of the resonant transition) is higher.
+* A live in-netlist differentiator (Bdvdt ... V=ddt(V(mid))) was tried
+* here and REMOVED: forcing a node to equal ddt() of another node turns
+* the derivative into an algebraic constraint the implicit solver has to
+* satisfy every Newton iteration, which is numerically brutal (every
+* timestep-control nudge changes the derivative estimate, which shrinks
+* the timestep further -- a feedback spiral). It collapsed the run to
+* ~2e-5 fs/s of real progress ("tolerance relaxed", stuck at ~100 ps).
+* This is different from Bco1/Bco3/Bcgd1/Bcgd2 above, which also use
+* ddt() but on a CHARGE integral (Q(v) -> I=ddt(Q(v))) -- that form is
+* well-conditioned because it's the natural DAE form for a capacitor.
+* Differentiating a plain voltage live is not.
+* FIX: get dv/dt from the already-saved v(mid) waveform in POST-PROCESSING
+* instead, since v(mid) is already .save'd at the full 0.02 ns resolution.
+* After this (fast, verified) run finishes: in the LTspice waveform
+* viewer, Add Trace and type  d(V(mid))  -- this differentiates the
+* completed, already-converged trace with zero effect on the solver --
+* then put a cursor on the steepest part of the rising/falling edge to
+* read the peak V/s (divide by 1e9 for V/ns). Or File > Export Data as
+* Text on v(mid) and take a numerical derivative in Python/Excel.
+*
+* PRIOR (VG3PK=10, VRPK=2.575 -- superseded 2026-09-19 once U1's supply was
+* resolved onto the existing 6 V rail; kept for reference, the two points
+* are equivalent to within simulation noise):
+*   dt_hi2lo 7.020 ns | dt_lo2hi 6.969 ns   (51 ps apart, both ~7.00 ns)
+*   gate drive 7.269 / 7.313 V pk (Q1/Q2), matched to 0.04 V
+*   Class-E drain peak (Ved_pk) 8.533 V
+*   Pout 99.00 W | Pmain 110.55 W | Pdriver 1.81 W | overall eta 88.10 %
+*
+* PRIOR-PRIOR (ngspice 42, VRPK=2.8, RG1=RG2=2.0, symmetric default --
+* kept for reference/history, superseded by the dead-time-matched points
+* above for anything where the ~0.65 ns hi/lo asymmetry matters):
+*   dead time 6.98 ns   (Class-D design value 7.00 ns)
+*   gate drive 8.12 / 8.20 V pk, 1 % mismatch between the two transformers
+*   midpoint turn-on at +9.5 V  -> partial ZVS on the safe side
+*   body-diode dissipation 0.7 mW
+*   Pout 100.1 W | Pmain 111.3 W | Pdriver 2.10 W | overall eta 88.3 %
+*
+* TRIMS:  VRPK sets the gate amplitude and therefore the dead time (both
+*         directions together); RG1 (vs RG2=2.0 fixed) trims the Q1/Q2
+*         high-side/low-side asymmetry between them independently.
+*         VG3PK (U1's VDD) is a supply-side decision, not a bring-up trim --
+*         it moves VRPK's dead-time-matched operating point but is not
+*         itself swept on the bench.
+*         VDC sets output power (P goes as VDC^2; ZVS does not move).
+* =====================================================================
+.param VTH=3.0 VDC=63.2 FR=1.356000e+07
+* VG3PK is Q3's OWN gate-drive amplitude, i.e. U1's VDD / output swing.
+* Fixed at 6 V -- U1 runs off the existing F3 6 V rail rather than a
+* dedicated higher-voltage tap. See the U1'S OWN SUPPLY note above.
+.param VG3PK=6
+* RG1/RG2 replace the old shared RGI: split so the two gate legs can be
+* trimmed independently (see the dead-time-matching notes near .step below).
+* Leave equal for now -- this alone does not change any result.
+.param RG1=2.125 RG2=2.0
+* VRPK is the Class-E driver's steady-state rail voltage (was hardcoded
+* 2.8 in the Vrail PWL source). Parametrized so it can be swept below --
+* LOWER VRPK -> lower gate amplitude -> LONGER dead time (this is the
+* opposite direction you'd guess from "more drive = more margin"; the
+* mechanism is that a shorter sinusoid spends more relative time in the
+* shallow region near Vth before reaching it).
+.param VRPK=2.634
+* VRPK=2.634 is the dead-time-matched point AT VG3PK=6 -- retrimmed from
+* 2.575 (the VG3PK=10 point) using the measured sensitivity matrix in
+* rf_design_record.html and CONFIRMED by simulation (see VERIFIED RESULT
+* above). RG1 did not need to move from 2.125.
+
+*==================== NONLINEAR Coss/Cgd, CHARGE-BASED (Q = INTEGRAL C dv) ===
+* LTspice has no "C=<expr>" keyword and its bare-brace value field only
+* accepts a reduced function set (pwr() but not abs()/max() -- confirmed by
+* the "No such function defined" error). So each nonlinear cap is built the
+* documented LTspice way instead: a .func giving the charge Q(v) = int C(v)dv
+* in closed form, driven through a B-source as I=ddt(Q(v)). This is also
+* charge-conserving, which the bare-brace trick was not guaranteed to be.
+*
+* For the symmetric (abs-based) fits  C(v) = C0 + A*(1+|v|/v0)^-p :
+*   Q(v) = C0*v + sgn(v)*(A*v0/(1-p))*[(1+|v|/v0)^(1-p) - 1]
+*   (odd, smooth through v=0 -- verified dQ/dv = C(v) on both sides)
+*
+* For the clamped Cgd fit  C(v) = C0 + A*(1+max(v,vc)/v0)^-p , flat below vc:
+*   v <= vc:  Q(v) = Cflat*v                      where Cflat = C(vc)
+*   v >  vc:  Q(v) = Cflat*vc + C0*(v-vc) + (A*v0/(1-p))*[(1+v/v0)^(1-p) - (1+vc/v0)^(1-p)]
+*   (Q and dQ/dv=C(v) are continuous at vc; C(v) itself has the intentional
+*   kink there -- that kink is the "ohmic-plateau clamp", unchanged from before)
+.param CO3_C0=35.00p  CO3_A=3522.41p  CO3_V0=0.798727  CO3_P=1.050000
+.param CO1_C0=61.57p  CO1_A=1534.15p  CO1_V0=0.861547  CO1_P=0.908699
+.param CGD_C0=9.875p  CGD_A=608.42p   CGD_V0=2.965711  CGD_P=1.887168  CGD_VC=1.0
+.param CGD_CFLAT=CGD_C0+CGD_A*pwr(1+CGD_VC/CGD_V0,-CGD_P)
+
+.func QCO3(v) {CO3_C0*v + sgn(v)*(CO3_A*CO3_V0/(1-CO3_P))*(pwr(1+abs(v)/CO3_V0,1-CO3_P)-1)}
+.func QCO1(v) {CO1_C0*v + sgn(v)*(CO1_A*CO1_V0/(1-CO1_P))*(pwr(1+abs(v)/CO1_V0,1-CO1_P)-1)}
+.func QCGD(v) {if(v>CGD_VC, CGD_CFLAT*CGD_VC + CGD_C0*(v-CGD_VC) + (CGD_A*CGD_V0/(1-CGD_P))*(pwr(1+v/CGD_V0,1-CGD_P)-pwr(1+CGD_VC/CGD_V0,1-CGD_P)), CGD_CFLAT*v)}
+
+*==================== CHANNEL CURRENT, CONTINUOUS SQUARE-LAW ================
+* The original nested-ternary switch model had a STEP DISCONTINUITY: for
+* Vds < 0 (which happens on the high side during dead time), the current
+* jumped from 0 A to -16 A across a 1 mV change in Vgs. Newton-Raphson
+* cannot differentiate across a step, so LTspice collapsed the timestep to
+* 2.5e-21 s and failed with "trouble with instance Bch1" at t = 1.0328 us
+* (= cycle 14, the first cycle whose midpoint swings negative during dead
+* time). ngspice only survived it by never landing an iterate on the cliff.
+*
+* Symmetric Shichman-Hodges form -- cut-off, triode, saturation AND reverse
+* (third-quadrant) conduction in ONE C1-continuous expression:
+*     Ids = (k/2) * [ max(u,0)^2 - max(u-Vds,0)^2 ],   u = Vgs - Vth
+* Verified identical to the old model (1e-15 rel) everywhere in the forward
+* region Vgs=3..12 V, Vds=0..60 V, so the operating physics is unchanged.
+* It ADDS correct third-quadrant conduction, which the old model omitted --
+* physically real, and it shares dead-time current with the body diode, so
+* expect body-diode dissipation to come out slightly below the 0.7 mW the
+* ngspice run reported. Pass kh = k/2 (4.0 for IRF530N, 5.0 for CSD19538Q3A).
+.func IDS(kh,u,vds) {kh*(max(u,0)*max(u,0) - max(u-vds,0)*max(u-vds,0))}
+
+*==================== CLASS-E DRIVER (CSD19538Q3A) ====================
+* SOFT START: bring the Class-E driver up FIRST (0.3 us) so the gates are at
+* full amplitude with the correct dead time before any main-rail voltage
+* exists, then ramp the main rail slowly. A hard DC start rang the tank up
+* through violent transients that drove the body diode into multi-amp
+* conduction -- that is what killed the run at t=1.0328 us (cycle 14).
+Vrail vr 0 PWL(0 0 0.3u {VRPK})
+Lrfc  vr ed 4.7000e-06
+Rrfc  vr ed 470
+Vg3   g3 0 PULSE(0 {VG3PK} 0 1.5n 1.5n 35.4n 73.7463n)
+Vsw3  ed a3 DC 0
+Rsw3  a3 b3 0.035
+Bsw3  b3 0  I=IDS(5.0, V(g3)-3.2, V(b3))
+Bco3  ed 0  I=ddt(QCO3(V(ed)))
+Vd3   0  d3 DC 0
+Dd3   d3 ed DFAST
+C1e   ed 0  308.00p
+Cb    ed eb 10n
+Ld    eb ep 96.000n
+Rld   eb ep 220
+
+*==================== GATE TRANSFORMERS, PRIMARIES IN PARALLEL ========
+Rpp1 ep p1a 0.02
+Lp1 p1a 0 9.7900u
+Rpp2 ep p2a 0.02
+Lp2 p2a 0 9.7900u
+Ls1 w1a w1b 0.6119u
+Ls2 w2a w2b 0.6119u
+K1  Lp1 Ls1 0.97
+K2  Lp2 Ls2 0.97
+Rw1 w1a w1c 0.05
+Rw2 w2a w2c 0.05
+* secondary 1 -> Q1 (high side); secondary 2 -> Q2, reversed for 180 deg
+Rg1 w1c gg1 {RG1}
+Rg2 w2b gg2 {RG2}
+
+*==================== CLASS-D HALF BRIDGE (2 x IRF530N) ===============
+Vsup vdd 0 PWL(0 0 0.3u 0 2.0u {VDC})
+Cbyp vdd 0 0.47u
+* ---- Q1 high side : drain vdd, source mid, gate gg1, kelvin ms1 -----
+Lp1a vdd vq1 5n
+Rp1a vdd vq1 10
+Lq1a ms1 mid 5n
+Rq1a ms1 mid 10
+Vch1 vq1 x1 DC 0
+Rch1 x1  y1 0.11
+Bch1 y1 ms1 I=IDS(4.0, V(gg1,ms1)-{VTH}, V(y1,ms1))
+Bco1  vq1 ms1  I=ddt(QCO1(V(vq1,ms1)))
+Vd1  ms1 z1 DC 0
+Dd1  z1 vq1 DBODY
+Cgs1 gg1 ms1 900p
+Cext1 w1c ms1 2000.0p
+* POLARITY: n+ must be the node the charge is referenced to (vq1, the drain).
+* This was reversed (gg1 first), which made Cgd a NEGATIVE capacitance --
+* positive feedback on the Miller path, scaling with dV/dt. That is what
+* failed at a fixed RAIL VOLTAGE (~46 V) rather than a fixed time.
+Bcgd1 vq1 gg1  I=ddt(QCGD(V(vq1,gg1)))
+Rtie1 w1b ms1 0.001
+* ---- Q2 low side ----------------------------------------------------
+Lp2a mid vq2 5n
+Rp2a mid vq2 10
+Lq2a ms2 0 5n
+Rq2a ms2 0 10
+Vch2 vq2 x2 DC 0
+Rch2 x2  y2 0.11
+Bch2 y2 ms2 I=IDS(4.0, V(gg2,ms2)-{VTH}, V(y2,ms2))
+Bco2  vq2 ms2  I=ddt(QCO1(V(vq2,ms2)))
+Vd2  ms2 z2 DC 0
+Dd2  z2 vq2 DBODY
+Cgs2 gg2 ms2 900p
+Cext2 w2b ms2 2000.0p
+Bcgd2 vq2 gg2  I=ddt(QCGD(V(vq2,gg2)))
+Rtie2 w2c ms2 0.001
+
+* TT=60n (from the IRF530N's ~190 ns trr) was temporarily dropped to 20n
+* while debugging: it makes the diode's diffusion capacitance TT*I/(N*Vt)
+* reach 1.45 uF at 1 A -- a million times every other capacitance at this
+* node -- which collapsed the timestep before the soft-start + Cgd-polarity
+* fixes were in place. Restored to 60n now that a clean run has been
+* confirmed with the soft start; this is the true apples-to-apples value
+* against the 6.98 ns / 100.1 W ngspice reference. If convergence trouble
+* returns, drop back to 20n first before touching anything else.
+.model DBODY D(IS=3e-9 N=1.6 RS=0.02 TT=60n CJO=1p BV=110)
+.model DFAST D(IS=1e-9 N=1.3 RS=0.01 TT=2n CJO=1p BV=110)
+
+*==================== OUTPUT NETWORK ==================================
+Cs   mid n1  381.9p
+Rcs  n1  n1a 0.030735
+Ls   n1a n2  560n
+* was 548.4n -- see VARIANT Ls560 note in the header
+Rls  n2  n3  0.23362
+Vsen n3  n3s DC 0
+Cpar n3s 0   731.1p
+Rload n3s 0  50.0
+
+*==================== SWITCHING-NODE dv/dt =============================
+* REMOVED: the in-netlist differentiator (see header note above for why
+* it hung the solver). Get dv/dt from v(mid) in post-processing instead --
+* v(mid) is already in the .save list below at 0.02 ns resolution, which
+* is plenty to resolve the edge. See header note for the exact steps.
+
+.ic v(mid)=0 v(ed)=0 v(n1)=0 v(n2)=0 v(n3)=0 v(ep)=0 v(eb)=0 v(gg1)=0 v(gg2)=0
++ v(w1a)=0 v(w1b)=0 v(w2a)=0 v(w2b)=0 v(ms1)=0 v(ms2)=0 v(p1a)=0 v(p2a)=0
+.options reltol=2e-4 abstol=1e-10 vntol=1e-6 chgtol=1e-14 method=gear itl4=500 trtol=3 gmin=1e-12
+.options plotwinsize=0
+.save v(gg1,ms1) v(gg2,ms2) v(mid) v(ed) v(n3s) i(vsup) i(vrail) i(vd1) i(vd2) i(vsen)
+* Rail ramp finishes at 2.0 us; the output network is high-Q so it needs
+* many cycles after that to settle. Run to 6 us (81 RF cycles, 54 of them
+* at full rail) and record only the last ~3.4 cycles.
+.tran 0.02n 6.0e-06 5.75e-06 0.02n uic
+
+*==================== DEAD-TIME MATCHING SWEEP ==============================
+* Sweeps the Class-E rail across the estimated bisection range. Each step
+* is a full 6 us transient (~3 s each here => ~2 min total for 11 points),
+* and every .meas below reports once per step. After running, open the
+* SPICE error log (View > SPICE Error Log, or it opens automatically) --
+* it lists dt_hi2lo/dt_lo2hi/Vgg*_pk/Pout/Eta_pct for EVERY VRPK value in
+* one place. Pick the row where dt_hi2lo and dt_lo2hi both land nearest
+* 7.00 ns, then hardcode that VRPK back in and remove/comment this .step
+* line for your final single-run reference deck.
+*
+* To instead null the ~0.65 ns ASYMMETRY between the two directions (a
+* separate problem from hitting 7.00 ns -- this one is a genuine high-side
+* vs low-side circuit difference, not something VRPK fixes since it moves
+* both edges together), comment the .step line below and use this one
+* instead, trimming one gate leg independently:
+* watch dt_hi2lo and dt_lo2hi converge toward each other (RG1 only feeds
+* gg1, so it should move dt_hi2lo -- gg1 falling -- more than dt_lo2hi).
+* Only step ONE parameter at a time; stepping VRPK and RG1 together
+* multiplies run count for little extra insight here -- VRPK is fixed at
+* 2.634 above (already-swept/retrimmed optimum for VG3PK=6), RG1 would be
+* the only thing to vary if you ever needed to step it again.
+*.step param VRPK 2.4 2.9 0.05
+*.step param RG1 1.6 2.4 0.1
+* Both .step lines disabled: this is now a single fixed-point confirmation
+* run at the confirmed operating point VG3PK=6, VRPK=2.634, RG1=2.125
+* (see VERIFIED RESULT in the header). The 2.4-2.9/1.6-2.4 sweep ranges
+* above are left as-is from the original VG3PK=10 sweep -- still the right
+* starting ranges if this ever needs re-sweeping from scratch.
+
+*==================== AUTOMATED CROSS-CHECK MEASUREMENTS ====================
+* Exact numbers in the .log / error-log pane instead of cursor-dragging.
+* IMPORTANT -- LTspice REBASES TIME TO ZERO when .tran is given a Tstart.
+* The saved waveform therefore runs 0 -> 250 ns (t=0 here IS absolute
+* 5.75 us), NOT 5.75 us -> 6.0 us. FROM/TO bounds must be written in that
+* rebased frame; absolute-time bounds silently fall outside the data and
+* every bounded measurement FAILs (and anything referencing them cascades).
+* Window below is exactly 3 RF periods: 0 to 3*73.7463n = 221.23890 ns,
+* so RMS/AVG are not skewed by a fractional-cycle edge effect.
+
+* Dead time both directions (Q1-off->Q2-on and Q2-off->Q1-on). TRIG/TARG
+* searches FORWARD from the trigger for the target crossing, so this is
+* correct regardless of which gate's threshold crossing happens to read
+* earlier on a raw cursor -- it will not silently report an overlap as a
+* dead time.
+.meas TRAN dt_hi2lo TRIG V(gg1,ms1)=VTH FALL=1 TARG V(gg2,ms2)=VTH RISE=1
+.meas TRAN dt_lo2hi TRIG V(gg2,ms2)=VTH FALL=1 TARG V(gg1,ms1)=VTH RISE=1
+
+* Gate drive peaks (compare to 8.12 / 8.20 V, ~1% mismatch expected)
+.meas TRAN Vgg1_pk MAX V(gg1,ms1)
+.meas TRAN Vgg2_pk MAX V(gg2,ms2)
+
+* Class-E drain peak (compare to ~9.97 V)
+.meas TRAN Ved_pk MAX V(ed)
+
+* Switching-node dv/dt is deliberately NOT measured here -- see the header
+* note ("dv/dt AT v(mid)") for why the in-netlist differentiator was
+* removed, and how to read the real peak (d(V(mid)) trace, post-run,
+* zero solver cost) from the waveform viewer instead.
+
+* Output power: Vrms across the 50 ohm load over exactly 3 periods
+.meas TRAN Vout_rms RMS V(n3s) FROM 0 TO 2.2123890e-7
+.meas TRAN Pout PARAM (Vout_rms*Vout_rms)/50
+
+* Main-rail and driver-rail input power, and overall efficiency
+* (compare to Pmain 111.3 W, Pdriver 2.10 W, eta 88.3 %)
+.meas TRAN Isup_avg AVG I(Vsup) FROM 0 TO 2.2123890e-7
+.meas TRAN Irail_avg AVG I(Vrail) FROM 0 TO 2.2123890e-7
+.meas TRAN Pmain PARAM abs(Isup_avg)*{VDC}
+* BUGFIX: this line used to hardcode 2.8 (the old rail value) instead of
+* {VRPK}. Any run at a different rail reported a driver power -- and hence an
+* efficiency -- that was wrong by the ratio VRPK/2.8. It did not change any
+* trend or any trim decision (the error is a constant scale factor on one
+* small term), but it did shift the absolute eta by about 0.1 points.
+.meas TRAN Pdriver PARAM abs(Irail_avg)*{VRPK}
+.meas TRAN Eta_pct PARAM 100*Pout/(Pmain+Pdriver)
+.end
+
+* ---------------------------------------------------------------------
+* LTspice notes (this file was authored for ngspice; converted here):
+*  - ngspice's single-quoted  C = '...'  behavioral capacitance has no
+*    direct LTspice equivalent. Two things were tried and rejected before
+*    landing on the fix actually used here:
+*      1) C={...} as a device parameter -> "Unknown parameter" (LTspice's
+*         C/L elements only take IC=, Rser=, Rpar=, TC1=, TC2=, VC1=, VC2=;
+*         there is no generic C=<expr> keyword)
+*      2) bare {...} in the value field -> "No such function defined"
+*         (LTspice's value-field evaluator accepted pwr() but not abs()/
+*         max(), so it isn't the full expression grammar)
+*    The fix: the 5 nonlinear Coss/Cgd caps are now B-sources computing
+*    I=ddt(Q(v)), where Q(v)=int C(v) dv is a closed-form charge function
+*    defined via .func near the top of the file. B-sources are guaranteed
+*    to support the full function set (abs, max, sgn, pwr, if, ddt, ...) --
+*    this file's other three B-sources (Bsw3, Bch1, Bch2) already prove
+*    that grammar works. This is also LTspice's actual documented technique
+*    for nonlinear capacitors, and it's charge-conserving by construction,
+*    which the bare-brace trick was not guaranteed to be.
+*  - ngspice's .control/run/wrdata/.endc scripting block has no LTspice
+*    equivalent and was removed. LTspice runs the .tran directly:
+*      1) Open this file in LTspice and press Run (or `ltspice.exe -b
+*         fullchain_13m56.cir` from a command line for batch mode).
+*      2) Waveforms are in the plot pane already -- right-click a trace
+*         name to add v(gg1,ms1), v(mid), v(ed), etc. Ctrl-click an
+*         existing trace to add a second signal to the same pane.
+*      3) To get the equivalent of ngspice's wrdata (an ASCII file for
+*         Python/Excel post-processing): in the waveform viewer, File ->
+*         Export Data as Text, and pick the .save'd signals above. Or
+*         parse the binary .raw file directly with a reader such as
+*         the `ltspice` or `PyLTSpice` Python packages.
+*  - The .save line above limits what's written to the .raw file to the
+*    same 10 signals the original wrdata line captured, so the exported
+*    text/raw file stays a manageable size despite the 4 us / 0.02 ns run.
+* ---------------------------------------------------------------------

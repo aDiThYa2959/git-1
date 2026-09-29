@@ -1,0 +1,306 @@
+* =====================================================================
+* 13.56 MHz ZVS Class-D half bridge -- EPC2051 (EPC's OFFICIAL MODEL) + LMG1210
+*   fullchain_13m56_GaN_EPC2051_v2_EPCmodel.cir   (2026-09-27, rev D)
+*
+* SAME CIRCUIT as fullchain_13m56_GaN_EPC2051_v2.cir (rev D), but Q1 and Q2 use
+* EPC's own EPC2051 model instead of the hand-built one.
+*
+* BEFORE RUNNING: put EPC2051_EPC.lib in the same folder as this file.
+*   It is the EPC2051 subcircuit copied unchanged from EPC's EPCGaNLibrary.lib
+*   (v1.105). The full library cannot be .include'd as it is: line 118 of its
+*   header is a comment line without its leading '*', so LTspice stops with
+*   Undefined model "version". (Adding a '*' at the start of that line also
+*   fixes it, if you prefer to include the whole library.)
+*   EPC pin order: gate drain source ->  XQ1 gg1 x1 ms1 EPC2051
+*   EPC's model contains the 0.8 ohm internal gate resistance, so RG_INT=0.
+*
+* ONE RUN GIVES BOTH TESTS (runs from t = 0 to 6 us):
+*   - NORMAL 50 ohm, measured over 3.70-3.92 us (before the fault)
+*   - SUDDEN SHORT at full power at TFLT = 4 us (load -> 1 mohm)
+* Expected (ngspice run of this circuit with EPC's model; LTspice should agree
+* closely, as it did for the hand-built deck):
+*   NORMAL: Pout 100.2 W, efficiency 93.5 %, Vds at turn-on -1.2 / -1.1 V (ZVS),
+*     dead time 8.0 / 7.9 ns, gates 4.56 / 5.05 V, bootstrap 4.56 V,
+*     switches 66.2 V max -- the same as the hand-built model.
+*   SHORT: trips at ~4.046 us (reflected-wave trip); switches 67 V max.
+*     With VRTRIP=1e6 (reflected-wave trip off) the switches reach 132 V:
+*     EPC's model confirms the hard-switching problem the trip was added for.
+*   Set RLF=1e9 for an open load instead (trips ~4.053 us, switches 68 V).
+*
+* What changed from fullchain_13m56_GaN_EPC2051.cir (review items):
+*   1. Transistors stay EPC2051 (100 V = 1.6x the 61.5 V rail; EPC2034C rejected:
+*      ~14x the output charge, so no ZVS, and 13.8 nC gates would overheat the driver).
+*   2. The IDEAL gate drive is replaced by a behavioural LMG1210 model:
+*        - 13.56 MHz 50 % clock into PWM input, ~15 ns input-to-output delay
+*        - dead time per edge from the DHL/DLH resistors: t = 900/(R+25) ns
+*          (R in kOhm). Now 75.0 kOhm each -> 9.0 ns (was 8 ns). 9.0 ns was
+*          picked after trying 7.2 / 8.1 / 9.0 / 10 / 11 ns (see results)
+*        - MISM = HO path slower than LO path by MISM (datasheet delay
+*          matching: up to 3.4 ns either way) -> one dead time grows by MISM,
+*          the other shrinks by MISM. Test MISM=+3.4n and -3.4n.
+*        - output stages as on/off resistors: pull-up RUP, pull-down RDN (from the
+*          datasheet 100 mA output-voltage specs), fed from VDD (low side)
+*          and from HB-HS (high side)
+*        - high-side under-voltage lock-out: HO stays off until HB-HS > 3.55 V
+*          (0.1 V hysteresis not modelled)
+*        - driver supply current drawn from VDD; driver power = I(VDD) x VIN
+*   3. REAL bootstrap (was an ideal floating source): C_BOOT 100 nF (HB-HS),
+*      Schottky boot diode from BST to HB, internal BST switch (0.4 ohm) that
+*      conducts only while LO is on (open during the dead time), plus the
+*      high-side driver's own current draw from HB.
+*   4. Gate resistors 2.2 ohm (was 1 ohm) + gate-loop inductance LG per gate
+*      (default 1.5 nH; keep the layout at 2 nH or less).
+*   5. Protection that pulls the driver's enable low (latched):
+*        - over-current: |output-network current| > ITRIP (sensed by a current
+*          transformer in series with Cs in hardware)
+*        - output over-voltage: |V(output)| > VOTRIP  (open / reactive load)
+*        - supply over-voltage: VDC > VBUSMAX
+*        - reflected wave at the output above VRTRIP (rev D, see below)
+*        - detection delay TDET (sensor + comparator + enable path)
+*        - settings: ITRIP 11 A and VOTRIP 170 V (both ~1.7x the normal
+*          6.5 A / 100 V peaks), VBUSMAX 70 V, VRTRIP 50 V, TDET 50 ns
+*      NOTE: a DC-bus current limit alone would NOT catch an open output --
+*      the current there is mostly reactive and the bus current stays ~1-2 A.
+*      Reflected-power foldback (directional coupler -> lower VDC) and the
+*      temperature sensors act over milliseconds; they belong in the control
+*      firmware and are not modelled in this 6 us run.
+*   6. Load selector for fault tests: RL (resistor) in parallel with LX
+*      (inductor). 50 ohm: RL=50, LX=1 (H, i.e. absent). Open: RL=1e9.
+*      Reactive worst case +j161 ohm: RL=1e9, LX=1.8897u. Short: RL=1m.
+*      Fault during operation: TFLT = time the load changes from RL to RLF
+*      (e.g. TFLT=4u RLF=1e9 = plasma goes out / cable pulled at full power).
+*
+* Everything downstream of the switch node is unchanged (Cs, Ls 570 nH, Cp).
+* No ferrite bead, no isolated supply (not needed: LMG1210 floats its own
+* high side on the bootstrap).
+* =====================================================================
+* ---------------------------------------------------------------------
+* RESULTS OF THE HAND-BUILT-MODEL DECK, for comparison -- PRE-CHECKED in ngspice 42 (same netlist; the ddt() capacitors swapped for
+* an equivalent form ngspice can solve).
+* LTspice runs of rev A and B (27 Sep): Pout 99.7 W, efficiency 93.3 %, Vds at
+*   turn-on -0.35 / -0.28 V, gates 4.53 / 5.05 V, bootstrap 4.53-4.54 V, switch
+*   peak 65.5 V, tank 6.45 A peak, no trip -- matches ngspice to within 0.2 W.
+* EPC's OFFICIAL EPC2051 model (ngspice, same circuit): Pout 100.2 W, 93.5 %,
+*   Vds at turn-on -1.2 / -1.1 V (ZVS), dead time 8.0 / 7.9 ns, switch 66.2 V --
+*   agrees with the hand-built model.
+*
+* NORMAL, 50 ohm (defaults as written):
+*   Pout 99.9 W, efficiency 93.5 % (includes the driver: 0.45 W at VIN 8 V)
+*   ZVS on both edges: -0.3 V across each switch when its gate turns on
+*   gate-to-gate dead time 8.0 ns (9.0 ns set, minus gate delays)
+*   switch-node dv/dt 18 V/ns; switch peak 65.8 V (100 V part)
+*   tank current 6.5 A peak; output 100.5 V peak; no false trip
+*   gates: high side 4.54 V, low side 5.05 V, lowest -0.68 V (limits +6/-4 V)
+*   off gate stays below 0.5 V while the other switch works
+*   bootstrap (HB-HS) settles at 4.54 V (needs 3.8-5.25 V)
+*
+* TOLERANCES:
+*   MISM +/-3.4 ns      one edge 4.8 ns, other 11.3 ns; the long edge turns
+*                       on at 5.8 V (partial ZVS); efficiency 93.4 %
+*   Qoss x1.5 (max)     still ZVS (-0.5 V); 93.7 %
+*   Qoss x1.5 + MISM    worst edge turns on at 10.4 V; switch peak 72.9 V;
+*                       bootstrap <= 4.97 V; 93.5 %
+*   LG 1 / 2 / 5 nH     gate peak 5.05 / 5.05 / 5.54 V -> keep LG <= 2 nH
+*   VIN 6 V             driver input power 0.33 W
+*   Dead time 7.2 / 8.1 / 9.0 / 10 / 11 ns tried. 9.0 ns is the best
+*   compromise: shorter -> hard turn-on up to 18-28 V and bootstrap
+*   overcharge to 5.5-6.6 V at the Qoss x1.5 + MISM corner; longer -> the
+*   switch node swings back before turn-on (13-23 V) even at typical Qoss.
+*
+* FAULTS (start the .tran at 0 to see these; rev D, all four trips on):
+*                      no protection (PROT=0)       with protection (PROT=1)
+*   open load at full  31 A, 505 V out, switch 131 V trips 53 ns after the fault
+*   power (TFLT=4u                                   (reflected wave); peaks
+*   RLF=1e9)                                         7.6 A, 119 V, switch 68 V
+*   SHORT at full      hard-switched edges from      trips 46 ns after the fault
+*   power (TFLT=4u     +190 ns: switch 144 V (my     (reflected wave); switch
+*   RLF=1m)            model) / 132 V (EPC's model)  67 V with either model
+*   open load, start   29 A, 482 V, switch 124 V     trips at 1.2 us (rail 33 V);
+*                                                    6.7 A, 108 V, switch 60 V
+*   +j161 ohm load     71 A, 1274 V, switch 183 V    trips at 1.17 us (rail 32 V);
+*                                                    6.2 A, 115 V, switch 60 V
+*   short from start   2.3 A, harmless               trips at 1.88 us (reflected);
+*                                                    switch 62 V
+*   supply 75 V        -                             trips at 72.3 V
+*   25 ohm (VSWR 2)    runs: 55 W, ZVS kept, reflected wave 26 V (< 50 V), no trip
+*   100 ohm (VSWR 2)   output reaches 170 V at full rail -> over-voltage trip;
+*                      firmware should lower the rail when reflected power rises
+*   Why the short needed the extra trip: after a sudden short the tank rings at
+*   its own 10.8 MHz and beats against the 13.56 MHz drive, so from ~190 ns
+*   the current is near zero at some switching edges -> hard switching. EPC's
+*   official model gives the same result (132 V), and a 0.4 nH power loop only
+*   brings it to 109 V, so a faster trip was the fix: the reflected wave jumps
+*   the instant the load changes. (47 pF + 3.3 ohm snubbers were also
+*   tried: 131 V.)
+* ---------------------------------------------------------------------
+
+.param VDC=61.5 FR=1.356e7 TPER={1/FR}
+* ---- driver (LMG1210) ----
+.param VIN=8 TPD=15n RDHL=75.0 RDLH=75.0 MISM=0
+* dead time per edge, LMG1210 formula: t(ns) = 900/(R(kOhm)+25)  -> 75.0 k = 9.0 ns
+.param TDHL={900/(RDHL+25)*1e-9} TDLH={900/(RDLH+25)*1e-9}
+.param RUP=2.1 RDN=1.2 RBST=0.4 CBOOT=100n
+* ---- gate loop ----
+.param RG_EXT=2.2 RG_INT=0 LG=1.5n
+* ---- protection ----
+.param PROT=1 ITRIP=11 VOTRIP=170 VBUSMAX=70 VRTRIP=50 TDET=50n
+* ---- load: 50 ohm by default ----
+.param RL=50 LX=1
+* ---- optional load fault DURING operation: load RL -> RLF at time TFLT (1 ns change) ----
+.param TFLT=4u RLF=1m
+* ---- EPC2051: EPC's official model (gate drain source) ----
+.include EPC2051_EPC.lib
+* VTH is only used by the measurements (gate "on" crossing)
+.param VTH=1.4
+.param LD=0.4n LS=0.2n
+
+*==================== CLOCK + ENABLE ====================================
+* 13.56 MHz oscillator, 50 % duty (0/1 V logic level used internally)
+Vclk clk 0 PULSE(0 1 0 0.3n 0.3n {TPER/2-0.3n} {TPER})
+Ven  en_ext 0 PWL(0 0 50n 0 60n 3.3)
+
+*==================== LMG1210 BEHAVIOURAL MODEL ==========================
+* input-to-output delay (matched delay lines, 0/0.5 V at their outputs)
+Rtp  clk a1 50
+Ttp  a1 0 pd 0 Z0=50 Td={TPD}
+Rtpl pd 0 50
+Bpdb pdb 0 V=2*V(pd)
+* per-edge dead-time delays (MISM: HO path slower than LO path; +/-3.4n worst case)
+Rt2  pdb a2 50
+Tlh  a2 0 pdlh 0 Z0=50 Td={TDLH+MISM}
+Rt2l pdlh 0 50
+Rt3  pdb a3 50
+Thl  a3 0 pdhl 0 Z0=50 Td={TDHL-MISM}
+Rt3l pdhl 0 50
+* smooth logic step (0 -> 1 over ~0.05 V of input); keeps the solver happy
+.func LGC(x) {0.5+0.5*tanh(x/0.02)}
+* enable (0/1) = external enable AND no latched fault
+Benint enint 0 V=LGC(V(en_ext)-1.65)*LGC(0.5-V(flt))
+* gate commands (1 = on)
+*   HO: PWM high, and still high after the DLH delay, and HB-HS above 3.55 V (UVLO)
+*   LO: PWM low,  and still low  after the DHL delay
+Bhoc hoc 0 V=LGC(V(pd)-0.25)*LGC(V(pdlh)-0.25)*V(enint)*LGC(V(hb,ms1)-3.55)
+Bloc loc 0 V=LGC(0.25-V(pd))*LGC(0.25-V(pdhl))*V(enint)
+* 5 V from the internal regulator (ideal); its current x VIN = driver input power
+Vvdd vddi 0 5
+* low-side quiescent + level-shift current (~1.25 mA/MHz x 13.56 MHz = 17 mA)
+Rvddq vddi 0 294
+* output stages = command-controlled resistors (on: RUP / RDN, off: 10 Mohm)
+* low side (returns to Q2 source, Kelvin)
+Blu vddi lo_o I=V(vddi,lo_o)*(V(loc)/{RUP}+1e-7)
+Bld lo_o ms2  I=V(lo_o,ms2)*((1-V(loc))/{RDN}+1e-7)
+* high side, powered from HB-HS
+Bhu hb ho_o   I=V(hb,ho_o)*(V(hoc)/{RUP}+1e-7)
+Bhd ho_o ms1  I=V(ho_o,ms1)*((1-V(hoc))/{RDN}+1e-7)
+* 10 Mohm DC paths (B-sources are current sources to the solver; without these
+* LTspice reports lo_o/ho_o/gates/bst as floating)
+Rlol lo_o ms2 10Meg
+Rhol ho_o ms1 10Meg
+* high-side driver's own supply current from HB (~0.6 mA/MHz -> ~8 mA)
+Bhbq hb ms1 I=8e-3*LGC(V(hb,ms1)-1)
+* bootstrap: internal BST switch (conducts only while LO is on) + Schottky + C_BOOT
+Bbst vddi bst I=V(vddi,bst)*(V(loc)/{RBST}+1e-7)
+Rbstl vddi bst 10Meg
+Dbt  bst hb DSCH
+Cbt  hb ms1 {CBOOT}
+.model DSCH D(IS=5u N=1.05 RS=0.3 CJO=5p BV=100)
+
+*==================== GATE LOOPS ==========================================
+Rgx1 ho_o g1a {RG_EXT+RG_INT}
+Lg1  g1a gg1 {LG}
+Rgx2 lo_o g2a {RG_EXT+RG_INT}
+Lg2  g2a gg2 {LG}
+
+*==================== HALF BRIDGE (2 x EPC2051, EPC's model) ==============
+Vsup vdd 0 PWL(0 0 0.3u 0 2.0u {VDC})
+Cbyp vdd 0 0.47u
+* ---- Q1 high side: drain vq1 (PCB node vdd), source ms1 (PCB node mid)
+Lp1a vdd vq1 {LD}
+Rp1a vdd vq1 10
+Lq1a ms1 mid {LS}
+Rq1a ms1 mid 10
+* Vch1 = drain-current sense (total drain current, channel + capacitances)
+Vch1 vq1 x1 DC 0
+XQ1 gg1 x1 ms1 EPC2051
+Rlk1 vq1 ms1 10Meg
+* ---- Q2 low side
+Lp2a mid vq2 {LD}
+Rp2a mid vq2 10
+Lq2a ms2 0 {LS}
+Rq2a ms2 0 10
+Vch2 vq2 x2 DC 0
+XQ2 gg2 x2 ms2 EPC2051
+Rlk2 vq2 ms2 10Meg
+
+*==================== OUTPUT NETWORK ======================================
+Vtank mid n0 DC 0
+Cs   n0  n1  381.9p
+Rcs  n1  n1a 0.030735
+Ls   n1a n2  570n
+Rls  n2  n3  0.23362
+Vsen n3  n3s DC 0
+Cpar n3s 0   731.1p
+* output port: Vout_s senses the current going out to the load (for the reflected wave)
+Vout_s n3s nout DC 0
+* load resistor (becomes RLF at TFLT; with the default TFLT=1 s it is simply RL)
+Bload nout 0 I=V(nout)*(1/{RL} + (1/{RLF}-1/{RL})*LGC((time-{TFLT})*0.02/1e-9))
+Lload nout 0 {LX}
+
+*==================== PROTECTION (latched, pulls enable low) ===============
+* reflected wave at the output, 50 ohm reference: vr = (V - 50*I)/2  (0 V into a matched load;
+* in hardware: directional coupler -> fast detector -> comparator)
+Bvr vr 0 V=(V(n3s)-50*I(Vout_s))/2
+* trip = over-current OR output over-voltage OR supply over-voltage OR reflected wave
+Btrip trip 0 V=LGC(abs(I(Vtank))-{ITRIP}) + LGC(abs(V(n3s))-{VOTRIP}) + LGC(V(vdd)-{VBUSMAX}) + LGC(abs(V(vr))-{VRTRIP})
+* comparator glitch filter (~2 ns)
+Rdet trip tripf 1k
+Cdet tripf 0 2p
+* sensor + comparator + enable-to-output delay = TDET (pure delay line)
+Btb  tripb 0 V=V(tripf)
+Rtd  tripb tda 50
+Ttd  tda 0 tripd 0 Z0=50 Td={TDET}
+Rtdl tripd 0 50
+* latch: once set, stays set until the next run (PROT=0 disables it for "what if" runs)
+Bflt 0 flt I={PROT}*0.01*LGC(V(tripd)-0.25)*LGC(1-V(flt))
+Cflt flt 0 1p
+Rflt flt 0 1e9
+
+.ic v(mid)=0 v(n0)=0 v(n1)=0 v(n1a)=0 v(n2)=0 v(n3)=0 v(n3s)=0 v(gg1)=0 v(gg2)=0 v(ms1)=0 v(ms2)=0 v(hb)=0 v(flt)=0 v(tripf)=0 v(tripd)=0
+.options reltol=2e-4 abstol=1e-10 vntol=1e-6 chgtol=1e-14 method=gear itl4=500 trtol=3 gmin=1e-12
+.options plotwinsize=0
+.save v(gg1,ms1) v(gg2,ms2) v(mid) v(vdd) v(vr) v(vq1,ms1) v(vq2,ms2) v(n3s) v(hb,ms1) v(flt) v(hoc) v(loc) i(vsup) i(vvdd) i(vtank) i(vch1) i(vch2)
+* whole run saved (start 0): normal operation, then the sudden short at TFLT
+.tran 0.02n 6u 0 0.02n uic
+
+*==================== MEASUREMENTS (absolute time; run starts at 0) ======
+* ---- NORMAL 50 ohm operation: 3 RF cycles before the fault ----
+.meas TRAN Vout_rms RMS V(n3s) FROM 3.7u TO 3.9212389u
+.meas TRAN Pout PARAM (Vout_rms*Vout_rms)/{RL}
+.meas TRAN Isup_avg AVG I(Vsup) FROM 3.7u TO 3.9212389u
+.meas TRAN Pmain PARAM abs(Isup_avg)*{VDC}
+.meas TRAN Ivdd_avg AVG I(Vvdd) FROM 3.7u TO 3.9212389u
+.meas TRAN Pdriver PARAM abs(Ivdd_avg)*{VIN}
+.meas TRAN Eta_pct PARAM 100*Pout/(Pmain+Pdriver)
+.meas TRAN td_hi2lo TRIG V(gg1,ms1)=VTH TD=3.7u FALL=1 TARG V(gg2,ms2)=VTH TD=3.7u RISE=1
+.meas TRAN td_lo2hi TRIG V(gg2,ms2)=VTH TD=3.7u FALL=1 TARG V(gg1,ms1)=VTH TD=3.7u RISE=1
+.meas TRAN Vds_on_hi FIND V(vq1,ms1) WHEN V(gg1,ms1)=VTH TD=3.7u RISE=1
+.meas TRAN Vds_on_lo FIND V(vq2,ms2) WHEN V(gg2,ms2)=VTH TD=3.7u RISE=1
+.meas TRAN Vgs_hi_max MAX V(gg1,ms1) FROM 3.7u TO 3.9212389u
+.meas TRAN Vgs_lo_max MAX V(gg2,ms2) FROM 3.7u TO 3.9212389u
+.meas TRAN Vgs_hi_min MIN V(gg1,ms1) FROM 3.7u TO 3.9212389u
+.meas TRAN Vgs_lo_min MIN V(gg2,ms2) FROM 3.7u TO 3.9212389u
+.meas TRAN Vboot_min MIN V(hb,ms1) FROM 3.7u TO 3.9212389u
+.meas TRAN Vds_max_hi MAX V(vq1,ms1) FROM 3.7u TO 3.9212389u
+.meas TRAN Vds_max_lo MAX V(vq2,ms2) FROM 3.7u TO 3.9212389u
+.meas TRAN Itank_pk MAX abs(I(Vtank)) FROM 3.7u TO 3.9212389u
+* ---- SUDDEN SHORT at TFLT: worst values afterwards (4u = TFLT) ----
+.meas TRAN Vds_hi_max_post MAX V(vq1,ms1) FROM 4u TO 6u
+.meas TRAN Vds_lo_max_post MAX V(vq2,ms2) FROM 4u TO 6u
+.meas TRAN Itank_pk_post MAX abs(I(Vtank)) FROM 4u TO 6u
+.meas TRAN Vgs_hi_max_post MAX V(gg1,ms1) FROM 4u TO 6u
+.meas TRAN Vgs_lo_max_post MAX V(gg2,ms2) FROM 4u TO 6u
+* the short trips the reflected-wave protection (~4.046 us)
+.meas TRAN T_trip WHEN V(flt)=0.5 RISE=1
+.meas TRAN Trip_delay PARAM T_trip-{TFLT}
+
+.end
