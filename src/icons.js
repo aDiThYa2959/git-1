@@ -63,51 +63,20 @@ function toIcon(buf) {
 const bare = (h) => String(h || '').replace(/^www\./, '');
 const hostOf = (u) => { try { return bare(new URL(u).hostname); } catch { return ''; } };
 
-// Reads at most `max` bytes. `stay`: give up if it redirects to another site. `until`: stop
-// reading as soon as this has arrived.
-function get(url, { session, accept, max, stay, until, cookies = false, timeout = 10000 }) {
-  return new Promise((resolve) => {
-    let done = false;
-    let timer = null;
-    let req;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(value);
-      try { req.abort(); } catch { /* already finished */ }
-    };
-    try {
-      req = net.request({ url, session, redirect: 'manual', credentials: cookies ? 'include' : 'omit', useSessionCookies: cookies });
-    } catch { resolve(null); return; }
-    timer = setTimeout(() => finish(null), timeout);
+// A site's home page, as far as the end of its <head>. Nothing if it leads to another site.
+async function getPage(url) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 10000);
+  try {
     let at = url;
-    let hops = 0;
-    req.setHeader('Accept', accept);
-    req.on('redirect', (_status, _method, to) => {
-      if (++hops > 6 || !/^https?:/i.test(to) || (stay && hostOf(to) !== hostOf(url))) { finish(null); return; }
-      at = to;
-      req.followRedirect();
-    });
-    req.on('response', (res) => {
-      if (res.statusCode !== 200) { finish(null); return; }
-      const chunks = [];
-      let size = 0;
-      res.on('data', (c) => {
-        if (done) return;
-        chunks.push(c);
-        size += c.length;
-        if (until && until.test(c.toString('latin1'))) finish({ url: at, body: Buffer.concat(chunks) });
-        else if (size > max) finish(until ? { url: at, body: Buffer.concat(chunks) } : null);
-      });
-      res.on('end', () => finish({ url: at, body: Buffer.concat(chunks) }));
-      res.on('error', () => finish(null));
-      res.on('aborted', () => finish(null));
-    });
-    req.on('error', () => finish(null));
-    req.on('abort', () => finish(null));
-    req.end();
-  });
+    for (let hops = 0; hops < 6; hops++) {
+      const r = await net.fetch(at, { headers: { Accept: 'text/html,application/xhtml+xml' }, redirect: 'manual', max: 400 * 1024, until: '</head>', signal: stop.signal });
+      if (r.status < 300 || r.status >= 400) return r.status === 200 ? { url: at, body: r.bytes } : null;
+      at = new URL(r.headers.get('location') || '', at).href;
+      if (!/^https?:/i.test(at) || hostOf(at) !== hostOf(url)) return null;
+    }
+  } catch { /* no answer */ } finally { clearTimeout(timer); }
+  return null;
 }
 
 const unescape = (s) => s.replace(/&(amp|#38|#x26);/gi, '&').replace(/&(quot|#34);/gi, '"').trim();
@@ -138,14 +107,14 @@ function iconLinks(html, base) {
   return [...new Set(out.sort((a, b) => a.rank - b.rank).map(x => x.href))];
 }
 
-// One icon file by its address.
-async function fetchIcon(url, { session, cookies = false }) {
+// One icon file by its address. The engine gets it, without cookies.
+async function fetchIcon(url, { session }) {
   const inline = /^data:[^,]*?(;base64)?,(.*)$/is.exec(url);
   if (inline) {
     try { return toIcon(inline[1] ? Buffer.from(inline[2], 'base64') : Buffer.from(decodeURIComponent(inline[2]))); } catch { return ''; }
   }
-  const r = await get(url, { session, cookies, accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5', max: 1024 * 1024 });
-  return r ? toIcon(r.body) : '';
+  const body = await session.fetchIcon(url, 1024 * 1024).catch(() => null);
+  return body ? toIcon(body) : '';
 }
 
 // The icon of a site that isn't open: what its home page names, then /favicon.ico, then the
@@ -157,7 +126,7 @@ async function siteIcon(pageUrl, { session }) {
   const homes = [u.origin];
   if (main && main !== bare(u.hostname)) homes.push(`https://${main}`, `https://www.${main}`);
   for (const home of homes) {
-    const page = await get(home + '/', { session, stay: true, accept: 'text/html,application/xhtml+xml', max: 400 * 1024, until: /<\/head|<body/i });
+    const page = await getPage(home + '/');
     if (page) {
       for (const href of iconLinks(page.body.toString('utf8'), page.url).slice(0, 3)) {
         const icon = await fetchIcon(href, { session });

@@ -42,7 +42,7 @@
   function passkeysInPage(ask) {
     const CC = window.CredentialsContainer && window.CredentialsContainer.prototype;
     const PKC = window.PublicKeyCredential;
-    if (!CC || !PKC) return;
+    if (!CC || !PKC) return false;
     const nativeCreate = CC.create;
     const nativeGet = CC.get;
     const toBytes = (v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : null);
@@ -149,7 +149,13 @@
       waiting.set(id, resolve);
       tell('drift-passkey', { id, op, req });
     });
-    try { passkeysInPage(ask); } catch { /* a page without the feature */ }
+    // This runs so early that the page doesn't have the feature yet. It does by the time its first
+    // element arrives, which is still before any of its own scripts.
+    const install = () => { try { return passkeysInPage(ask) !== false; } catch { return false; } };
+    if (!install()) {
+      const first = new MutationObserver(() => { first.disconnect(); install(); });
+      first.observe(document, { childList: true });
+    }
   }
 
   return (kind, json) => {

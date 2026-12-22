@@ -32,8 +32,8 @@ chmod +x "$new/Contents/MacOS/Drift"
 xattr -cr "$new" 2>/dev/null || true
 codesign --force --deep --sign - "$new" >/dev/null 2>&1 || die "macOS couldn't sign the app."
 
-say "Trying it out before anything is replaced…"
-if ! "$new/Contents/MacOS/Drift" --drift-test="$new/Contents/Resources/check.js" --drift-data="$work/try" >"$work/try.log" 2>&1; then
+say "Trying it out before anything is replaced. A window opens and closes by itself…"
+if ! "$new/Contents/MacOS/Drift" --drift-check --drift-data="$work/try" >"$work/try.log" 2>&1; then
   mkdir -p "$data"; cp "$work/try.log" "$data/install-problem.log" 2>/dev/null || true
   die "The new Drift didn't start on this Mac, so nothing was changed. The details are in: $data/install-problem.log"
 fi

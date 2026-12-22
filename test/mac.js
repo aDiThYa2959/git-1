@@ -7,7 +7,9 @@
   const env = globalThis.process.env;
   const out = env.DRIFT_RESULTS;
   const say = (t) => H.call('log', { level: 'test', text: t });
-  const ok = (v, what) => { say(`${v ? 'CHECK ok ' : 'CHECK BAD'} ${what}`); return v; };
+  let bad = 0;
+  const ok = (v, what) => { say(`${v ? 'CHECK ok ' : 'CHECK BAD'} ${what}`); if (!v && ++bad <= 8) screen(`bad-${bad}`); return v; };
+  const screen = (name) => H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', `${out}/${name}.png`] }).catch(() => {});
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const until = async (fn, what, ms = 12000) => { const t = Date.now(); for (;;) { let v; try { v = await fn(); } catch { v = null; } if (v) return v; if (Date.now() - t > ms) { ok(false, 'waited too long for ' + what); return null; } await sleep(50); } };
   const win = () => D.win().id;
@@ -16,7 +18,11 @@
     await H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', '-o', '-l', String(n), `${out}/${name}.png`] }).catch(e => say('no picture ' + e.message));
   };
   const only = env.DRIFT_ONLY ? env.DRIFT_ONLY.split(',') : null;
-  const step = async (name, fn) => { if (only && !only.some(x => name.includes(x))) return; say(`--- ${name}`); try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); } };
+  const step = async (name, fn, limit = 50000) => { // a step that hangs doesn't keep the others from running
+    if (only && !only.some(x => name.includes(x))) return;
+    say(`--- ${name}`);
+    try { await Promise.race([fn(), sleep(limit).then(() => { throw new Error(`not finished after ${limit / 1000} s`); })]); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); await sleep(700); }
+  };
   const answers = [];
   H.answer('test.dialog', (a) => { const r = answers.shift(); say(`DIALOG ${a.message} [${a.buttons.join(' | ')}] → ${r === undefined ? 'cancel' : r}`); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
   const wc = () => D.activeWC();
@@ -90,7 +96,11 @@
     ok(wc().navigationHistory.canGoBack(), 'Back is available');
     await key('[', 'cmd');
     await until(() => wc().getTitle() === 'Links', '⌘[ to go back');
-    say('after going back: ' + wc().getURL() + ' ' + wc().getTitle());
+    ok(D.space().activeTabId === links, 'and it stayed in the same tab: ' + wc().getURL());
+    const at = D.space().activeTabId;
+    await key('{', 'cmd+shift'); ok(D.space().activeTabId !== at, '⇧⌘[ goes to the tab before'); D.selectTab(links); await sleep(300);
+    await key('f', 'cmd'); await sleep(500); await type('ordin'); await sleep(700); ok(D.palette().webContents && H.call('test.views', { win: win() }).length > 0, '⌘F opened'); await shot('17-find'); await key('Escape'); await sleep(400);
+    await js('window.before = 1'); await key('r', 'cmd'); await sleep(1200); ok((await js('window.before')) === undefined || (await js('window.before')) === null, '⌘R loads the page again');
     const tabs = count();
     await click('#pop'); await sleep(900);
     await key('w', 'cmd'); await sleep(700);
@@ -284,6 +294,13 @@
     await sleep(8000);
     const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `top -l 2 -s 10 -stats pid,command,cpu,idlew,mem -n 60 | awk '/^PID/{n++} n==2' | grep -iE 'drift|chromium|webkit|PID' ; echo; ps -axo rss,comm | grep -iE 'Drift.app|WebKit.framework' | awk '{s+=$1} END {print "memory MB", s/1024}'`] });
     say('idle for 10 s:\n' + r.out);
+  });
+  await step('site icons', async () => {
+    D.fillIcons();
+    const all = () => [...D.store().state.favorites, ...D.store().state.spaces.flatMap(s => s.pinned.flatMap(t => t.children || t))].filter(t => /^https:/.test(t.url));
+    await until(() => all().every(t => String(t.favicon).startsWith('icon:')), 'icons for every favorite and pinned tab', 30000);
+    say('icons: ' + all().map(t => `${t.title} ${String(t.favicon).startsWith('icon:') ? D.store().iconSrc(t.favicon).slice(5, 20) + ' ' + D.store().iconSrc(t.favicon).length : 'none'}`).join(', '));
+    await sleep(700); await shot('18-icons');
   });
   await step('leave something for the next test', async () => { await open('http://localhost:8765/article.html', 'A Quiet Morning'); await js('localStorage.setItem("kept", "yes")'); await sleep(1500); });
   D.store().saveNow();

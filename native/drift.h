@@ -39,6 +39,7 @@ void Log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 @property(class, readonly) NSString *dataDir;    // state.json, icons, engine/
 @property(class, readonly) NSString *resources;
 @property(class, readonly) BOOL test;            // on the cloud Mac: nothing real is touched
+@property(class, readonly) BOOL check;           // the installer is trying this copy out
 @property(class, readonly) NSString *testScript;
 @property(class, copy) NSString *chromium;       // the engine's version
 @end

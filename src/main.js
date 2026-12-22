@@ -24,6 +24,7 @@ const { oldProfiles, fromOldDrift } = require('./move-in');
 const compat = require('./compat');
 
 const isMac = process.platform === 'darwin';
+const CHECKING = !!(globalThis.__driftInfo && globalThis.__driftInfo.check); // the installer is only trying this copy out
 const UI_DIR = path.join(__dirname, 'ui');
 const ERROR_PAGE = path.join(UI_DIR, 'error.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -2952,7 +2953,7 @@ async function pageIcon(id, wc, favs) {
   if (known && store.iconSrc(known)) return set(known);
   if (st.host !== host || needsIcon(f.item)) set(favs[0].startsWith('data:') ? '' : favs[0]); // while it loads
   let icon = '';
-  for (const u of favs.slice(0, 3)) if ((icon = await siteIcons.fetchIcon(u, { session: wc.session, cookies: true }))) break;
+  for (const u of favs.slice(0, 3)) if ((icon = await siteIcons.fetchIcon(u, { session: wc.session }))) break;
   if (!icon || st.token !== token || wc.isDestroyed() || siteIcons.hostOf(wc.getURL()) !== host || !store.find(id)) return;
   const ref = store.iconRef(icon, { isPrivate });
   if (iconByUrl.size > 500) iconByUrl.clear();
@@ -3121,6 +3122,8 @@ engine.on('engine.extensionActionPopup', ({ popup }) => { if (popup && popup.url
 // Updates: once a day Drift asks GitHub whether the engine has a newer version (nothing about you is
 // sent). "Update Now" runs update.sh, which gets the new engine, tries it out in a copy of Drift, and
 // only then puts it in place.
+const ENGINE_FILE = /^ArdiaCore-[0-9a-f]+\.tar\.xz$/; // the one for Apple silicon Macs; others have more in their name
+const ENGINE_REST = 14 * 24 * 3600e3; // a new build appears several times a day; Drift mentions one every two weeks at most
 const ENGINE_TAGS = 'https://api.github.com/repos/ardia-browser/ardia/releases?per_page=30';
 let update = null; // { tag, chromium }
 const buildInfo = () => { try { return JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'build.json'), 'utf8')); } catch { return {}; } };
@@ -3137,7 +3140,7 @@ async function checkEngineUpdate({ manual = false } = {}) {
     if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'Couldn’t check for updates', detail: 'Drift couldn’t reach GitHub. Check your connection and try again.' });
     return;
   }
-  const engines = (Array.isArray(list) ? list : []).filter(r => !r.draft && /^engine-/.test(r.tag_name) && (r.assets || []).some(a => /^ArdiaCore-.*\.tar\.xz$/.test(a.name)))
+  const engines = (Array.isArray(list) ? list : []).filter(r => !r.draft && /^engine-/.test(r.tag_name) && (r.assets || []).some(a => ENGINE_FILE.test(a.name)))
     .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)));
   const newest = engines[0];
   update = newest && newest.tag_name !== mine.engineTag && String(newest.published_at) > String(mine.engineDate || '') ? { tag: newest.tag_name, notes: String(newest.name || newest.body || '').slice(0, 200) } : null;
@@ -3146,8 +3149,8 @@ async function checkEngineUpdate({ manual = false } = {}) {
     return;
   }
   if (!manual) {
-    if (S().settings.lastEngineNotice === update.tag) return; // one reminder per version
-    S().settings.lastEngineNotice = update.tag;
+    if (Date.parse(newest.published_at) - (Date.parse(mine.engineDate) || 0) < ENGINE_REST || Date.now() - (Number(S().settings.lastEngineNotice) || 0) < ENGINE_REST) return;
+    S().settings.lastEngineNotice = Date.now();
     store.save();
     toast('A newer Chromium engine is available. Click to update.', { type: 'update-engine' });
     return;
@@ -3357,14 +3360,13 @@ if (!app.requestSingleInstanceLock()) {
     }
     autoArchive();
     setInterval(autoArchive, 15 * 60e3);
-    setTimeout(() => checkEngineUpdate(), 20e3);
-    setInterval(() => checkEngineUpdate(), 24 * 3600e3);
+    if (!CHECKING) { setTimeout(() => checkEngineUpdate(), 20e3); setInterval(() => checkEngineUpdate(), 24 * 3600e3); }
     changed({ persist: false });
 
     // Your old sign-ins are brought in before the first page opens (only the first time), and pages
     // wait for the ad blocker, which is ready in well under a second after that.
-    const first = moveIn();
-    const quick = Promise.all([first, blockerReady('Default')]);
+    const first = CHECKING ? Promise.resolve() : moveIn().catch(e => console.error('bringing sign-ins over', e));
+    const quick = Promise.all([first, blockerReady('Default').catch(e => console.error('ad blocker', e))]);
     Promise.race([quick, first.then(() => new Promise(r => setTimeout(r, 2500)))]).then(() => {
       viewsEnabled = true;
       const launchUrls = [...pendingUrls];

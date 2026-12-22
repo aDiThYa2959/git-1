@@ -1,16 +1,19 @@
 // Starts the Chromium engine and connects it to Drift's logic.
 #import "drift.h"
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 
 // ---------------------------------------------------------------- how it was started
 static NSString *gDataDir, *gTestScript, *gChromium = @"159.0.0.0";
-static BOOL gTest;
+static BOOL gTest, gCheck;
 @implementation Launch
 + (NSString *)dataDir { return gDataDir; }
 + (NSString *)resources { return NSBundle.mainBundle.resourcePath; }
 + (BOOL)test { return gTest; }
++ (BOOL)check { return gCheck; }
 + (NSString *)testScript { return gTestScript; }
 + (NSString *)chromium { return gChromium; }
 + (void)setChromium:(NSString *)v { gChromium = [v copy]; }
@@ -184,16 +187,19 @@ int main(int argc, const char **argv) {
       if ([a hasPrefix:@"--drift-data="]) gDataDir = [a substringFromIndex:13];
       else if ([a hasPrefix:@"--drift-test="]) { gTest = YES; gTestScript = [a substringFromIndex:13]; }
       else if ([a isEqual:@"--drift-test"]) gTest = YES;
+      else if ([a isEqual:@"--drift-check"]) { gTest = gCheck = YES; gTestScript = [NSBundle.mainBundle pathForResource:@"check" ofType:@"js"]; }
       else if (gTest) [extra addObject:a];
     }
     if (!gDataDir) gDataDir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Drift"];
     [NSFileManager.defaultManager createDirectoryAtPath:gDataDir withIntermediateDirectories:YES attributes:nil error:nil];
+    char real[PATH_MAX]; // the engine names its profiles by their real path
+    if (realpath(gDataDir.fileSystemRepresentation, real)) gDataDir = [NSFileManager.defaultManager stringWithFileSystemRepresentation:real length:strlen(real)];
     if (!gTest) { // already running: bring that one forward
       for (NSRunningApplication *r in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier ?: @""])
         if (r.processIdentifier != getpid() && !r.terminated) { [r activateWithOptions:NSApplicationActivateAllWindows]; return 0; }
     }
 
-    BringSiteData();
+    if (!gCheck) BringSiteData();
 
     NSString *fw = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Chromium Framework.framework/Chromium Framework"];
     void *lib = dlopen(fw.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);

@@ -11,7 +11,7 @@ echo "→ Looking up $tag…"
 curl -fsSL "https://api.github.com/repos/ardia-browser/ardia/releases/tags/$tag" -o "$work/release.json" || die "Couldn't reach GitHub."
 i=0; name=""
 while n="$(plutil -extract "assets.$i.name" raw "$work/release.json" 2>/dev/null)"; do
-  case "$n" in ArdiaCore-*.tar.xz) name="$n"; url="$(plutil -extract "assets.$i.browser_download_url" raw "$work/release.json")"; digest="$(plutil -extract "assets.$i.digest" raw "$work/release.json" 2>/dev/null || true)" ;; esac
+  if [[ "$n" =~ ^ArdiaCore-[0-9a-f]+\.tar\.xz$ ]]; then name="$n"; url="$(plutil -extract "assets.$i.browser_download_url" raw "$work/release.json")"; digest="$(plutil -extract "assets.$i.digest" raw "$work/release.json" 2>/dev/null || true)"; fi
   i=$((i+1))
 done
 [ -n "$name" ] || die "That version has no engine for Macs."
@@ -26,7 +26,7 @@ tar -xJf "$work/e.tar.xz" -C "$work/Drift.app/Contents/Frameworks"; rm -f "$work
 date="$(plutil -extract published_at raw "$work/release.json")"
 printf '{"version":"%s","engineTag":"%s","engineDate":"%s"}\n' "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" "$tag" "$date" > "$work/Drift.app/Contents/Resources/build.json"
 codesign --force --deep --sign - "$work/Drift.app" >/dev/null 2>&1 || die "macOS couldn't sign the app."
-"$work/Drift.app/Contents/MacOS/Drift" --drift-test="$work/Drift.app/Contents/Resources/check.js" --drift-data="$work/try" >"$work/try.log" 2>&1 || die "The newer engine doesn't work with this version of Drift yet, so nothing was changed. A new version of Drift is needed for it."
+"$work/Drift.app/Contents/MacOS/Drift" --drift-check --drift-data="$work/try" >"$work/try.log" 2>&1 || die "The newer engine doesn't work with this version of Drift yet, so nothing was changed. A new version of Drift is needed for it."
 echo "→ Putting it in place…"
 osascript -e 'tell application id "app.drift.browser" to quit' >/dev/null 2>&1 || true
 for _ in $(seq 1 40); do pgrep -xq Drift || break; sleep 0.5; done

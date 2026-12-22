@@ -277,7 +277,7 @@ static void InstallSql(void) {
   for (NSString *k in h) [r setValue:[h[k] description] forHTTPHeaderField:k];
   if ([a str:@"body"].length) r.HTTPBody = [[a str:@"body"] dataUsingEncoding:NSUTF8StringEncoding];
   NSURLSessionDataTask *t = [self.session dataTaskWithRequest:r];
-  self.jobs[@(t.taskIdentifier)] = [@{ @"done" : [done copy], @"data" : [NSMutableData data], @"manual" : @([a flag:@"manual"]), @"max" : @([a num:@"max"]) } mutableCopy];
+  self.jobs[@(t.taskIdentifier)] = [@{ @"done" : [done copy], @"data" : [NSMutableData data], @"manual" : @([a flag:@"manual"]), @"max" : @([a num:@"max"]), @"until" : [[a str:@"until"] dataUsingEncoding:NSUTF8StringEncoding] } mutableCopy];
   [t resume];
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t willPerformHTTPRedirection:(NSHTTPURLResponse *)r newRequest:(NSURLRequest *)q completionHandler:(void (^)(NSURLRequest *))go {
@@ -286,8 +286,11 @@ static void InstallSql(void) {
 - (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)t didReceiveData:(NSData *)d {
   NSMutableDictionary *j = self.jobs[@(t.taskIdentifier)];
   NSMutableData *all = j[@"data"];
+  NSData *until = j[@"until"]; // what's wanted ends here, so the rest isn't downloaded
+  NSUInteger from = all.length > until.length ? all.length - until.length : 0;
   [all appendData:d];
-  if (all.length > [j[@"max"] unsignedLongLongValue]) { j[@"full"] = @YES; [t cancel]; }
+  BOOL enough = until.length && [all rangeOfData:until options:0 range:NSMakeRange(from, all.length - from)].location != NSNotFound;
+  if (enough || all.length > [j[@"max"] unsignedLongLongValue]) { j[@"full"] = @YES; [t cancel]; }
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)e {
   NSMutableDictionary *j = self.jobs[@(t.taskIdentifier)];
@@ -367,7 +370,7 @@ static void InstallRest(void) {
     return @{
       @"version" : NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0", @"chrome" : Launch.chromium, @"pid" : @(getpid()), @"argv" : @[ @"drift" ], @"env" : env,
       @"execPath" : NSBundle.mainBundle.executablePath, @"resources" : Launch.resources, @"bundle" : NSBundle.mainBundle.bundlePath, @"home" : NSHomeDirectory(), @"temp" : NSTemporaryDirectory(),
-      @"userData" : Launch.dataDir, @"downloads" : dir(NSDownloadsDirectory), @"desktop" : dir(NSDesktopDirectory), @"macos" : NSProcessInfo.processInfo.operatingSystemVersionString, @"test" : @(Launch.test),
+      @"userData" : Launch.dataDir, @"downloads" : dir(NSDownloadsDirectory), @"desktop" : dir(NSDesktopDirectory), @"macos" : NSProcessInfo.processInfo.operatingSystemVersionString, @"test" : @(Launch.test), @"check" : @(Launch.check),
     };
   };
   o[@"app.quit"] = ^id(Args *a) { dispatch_async(dispatch_get_main_queue(), ^{ Tell(@"app.quitting", nil); [NSApp terminate:nil]; }); return nil; };
@@ -568,6 +571,10 @@ static void SetKey(NSMenuItem *item, NSString *accel) {
   }
   NSDictionary *named = @{ @"up" : @(NSUpArrowFunctionKey), @"down" : @(NSDownArrowFunctionKey), @"left" : @(NSLeftArrowFunctionKey), @"right" : @(NSRightArrowFunctionKey), @"tab" : @('\t'), @"escape" : @(0x1b), @"plus" : @('+'), @"space" : @(' '), @"enter" : @('\r'), @"backspace" : @(0x08) };
   NSNumber *n = named[key.lowercaseString];
+  // macOS treats "⇧ and [" the same as "[" in a menu, so ⌘[ would run what belongs to ⇧⌘[. It
+  // wants the character that's really typed: {
+  NSString *shifted = m & NSEventModifierFlagShift ? @{ @"[" : @"{", @"]" : @"}", @"=" : @"+", @"-" : @"_", @"\\" : @"|" }[key] : nil;
+  if (shifted) { key = shifted; m &= ~NSEventModifierFlagShift; }
   item.keyEquivalent = n ? [NSString stringWithFormat:@"%C", (unichar)n.unsignedShortValue] : key.lowercaseString;
   item.keyEquivalentModifierMask = m;
 }

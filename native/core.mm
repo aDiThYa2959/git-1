@@ -1,5 +1,6 @@
 // Runs Drift's logic (core.js) in macOS's own JavaScript engine.
 #import "drift.h"
+#include <dlfcn.h>
 #include <objc/runtime.h>
 
 static JSContext *gCore;
@@ -66,6 +67,11 @@ void StartCore(void) {
   JSContext *ctx = gCore = [[JSContext alloc] init];
   ctx.name = @"Drift";
   ctx.exceptionHandler = ^(JSContext *c, JSValue *e) { Report(e); c.exception = e; };
+  // Something failed and nothing was waiting for it: that belongs in the log, not nowhere.
+  if (auto watch = (void (*)(JSGlobalContextRef, JSObjectRef, JSValueRef *))dlsym(RTLD_DEFAULT, "JSGlobalContextSetUnhandledRejectionCallback")) {
+    JSValue *heard = [JSValue valueWithObject:^(JSValue *promise, JSValue *why) { Report(why); } inContext:ctx];
+    watch(ctx.JSGlobalContextRef, JSValueToObject(ctx.JSGlobalContextRef, heard.JSValueRef, NULL), NULL);
+  }
   JSValue *host = [JSValue valueWithNewObjectInContext:ctx];
   host[@"call"] = ^JSValue *(NSString *name, JSValue *args) {
     Op op = Ops()[name];

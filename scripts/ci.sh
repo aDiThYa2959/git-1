@@ -4,9 +4,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 sw_vers | tr '\n' ' '; echo; xcrun clang --version | head -1; node -v
 rm -rf results; mkdir -p results
-echo "engine releases:"; curl -s "https://api.github.com/repos/ardia-browser/ardia/releases?per_page=40" | python3 -c 'import json,sys
+echo "engine releases:"; curl -s "https://api.github.com/repos/ardia-browser/ardia/releases?per_page=40" | python3 -c 'import json,sys,re
 for r in json.load(sys.stdin):
-    a=[x for x in r["assets"] if x["name"].startswith("ArdiaCore-") and x["name"].endswith(".tar.xz")]
+    a=[x for x in r["assets"] if re.match(r"ArdiaCore-[0-9a-f]+\.tar\.xz$",x["name"])]
     if a: print("  ", r["tag_name"], r["published_at"], a[0]["name"], a[0].get("digest"))' 2>&1 | head -12
 bash scripts/app.sh || exit 1
 [ "$(uname -m)" = arm64 ] || { echo 'compiled (this Mac has an Intel chip, so it cannot run it)'; exit 0; }
@@ -26,7 +26,7 @@ run() { # name, test script, seconds
   grep -aE "^DRIFT|^  *[0-9].*(Drift|Chromium|WebKit)|^memory MB" "results/$1.log" | uniq | cut -c1-900 | head -260
   echo "--- other output"; grep -avE "^DRIFT|^\s*$" "results/$1.log" | cut -c1-260 | sort | uniq -c | sort -rn | head -25
 }
-run main test/mac.js 400
+run main test/mac.js 600
 run movein test/movein.js 90
 echo "=== installer"
 rm -rf build/pack; bash scripts/pack.sh build/pack >/dev/null && ( cd build/pack/Drift && HOME="$PWD/../home" && mkdir -p "$HOME/Library/Application Support" "$HOME/.Trash" "$HOME/Applications" && DRIFT_DEST="$HOME/Applications" DRIFT_NO_OPEN=1 bash install.sh 2>&1 | tail -12; [ -f "$HOME/Library/Application Support/Drift/install-problem.log" ] && head -c 3000 "$HOME/Library/Application Support/Drift/install-problem.log"; ls "$HOME/Applications"; du -sh "$HOME/Applications/Drift.app" )

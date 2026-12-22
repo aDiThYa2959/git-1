@@ -27,7 +27,8 @@ class App extends EventEmitter {
   setAsDefaultProtocolClient(scheme) { call('app.setDefault', { scheme }); return true; }
 }
 const app = new App();
-const ready = start('engine', { op: 'loadProfile', directory: 'Default' }).then(({ profile }) => { profiles.set('Default', profile); defaultLoaded(); });
+const ready = start('engine', { op: 'loadProfile', directory: 'Default' }).then(({ profile }) => { profiles.set('Default', profile); defaultLoaded(); })
+  .then(() => (info.test ? new Promise(r => setTimeout(r, 1)) : undefined)); // a test's script is read right after this one
 on('app.activate', () => app.emit('activate'));
 on('engine.reopen', () => app.emit('activate'));
 on('app.quitting', () => app.emit('before-quit', evt()));
@@ -100,6 +101,8 @@ class Session extends EventEmitter {
   service(name, args) {
     return this.use(() => start('service', { name, profile: `${info.userData}/Engine/${this.folder || 'Default'}`, json: JSON.stringify({ ...args, ...(this.isPrivate ? { offTheRecord: true } : {}) }) })).then(r => JSON.parse(r || '{}'));
   }
+  // The bytes of a site's icon, or null. Sent without cookies.
+  fetchIcon(url, maxBytes) { return this.use((profile) => start('profile', { profile, op: 'fetchIcon', url, maxBytes })).then(r => (r && r.bytes ? Buffer.from(r.bytes) : null)); }
   op(op, args) { return this.alive() ? call('profile', { profile: this.profile, op, ...args }) : undefined; }
   // Adds cookies without touching newer ones the engine already has. Resolves with how many.
   async importCookies(list) {
@@ -385,9 +388,9 @@ const safeStorage = {
 };
 
 // Plain requests Drift makes itself (search suggestions, icons, update checks): no cookies.
-async function fetchIt(url, { method, headers, body, signal, redirect, max } = {}) {
+async function fetchIt(url, { method, headers, body, signal, redirect, max, until } = {}) {
   if (signal && signal.aborted) throw new Error('aborted');
-  const go = start('net.get', { url: String(url), method: method || 'GET', headers: headers || {}, body: body === undefined ? '' : String(body), manual: redirect === 'manual', max: max || 64 * 1024 * 1024 });
+  const go = start('net.get', { url: String(url), method: method || 'GET', headers: headers || {}, body: body === undefined ? '' : String(body), manual: redirect === 'manual', max: max || 64 * 1024 * 1024, until: until || '' });
   const r = await (signal ? Promise.race([go, new Promise((_r, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); })]) : go);
   const bytes = Buffer.from(r.bytes);
   const low = {};
