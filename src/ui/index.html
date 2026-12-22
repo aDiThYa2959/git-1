@@ -10,12 +10,11 @@
 <body>
   <div id="bg"><div class="bg"></div><div class="bg"></div></div>
   <div id="app">
-    <div id="edge"></div>
     <aside id="sidebar">
       <div id="topbar">
         <div id="traffic"></div>
+        <button class="icon-btn" id="btn-sidebar"></button>
         <div class="grow"></div>
-        <button class="icon-btn" id="btn-sidebar" title="Hide sidebar"></button>
         <button class="icon-btn" id="btn-back" title="Back"></button>
         <button class="icon-btn" id="btn-forward" title="Forward"></button>
         <button class="icon-btn" id="btn-reload" title="Reload"></button>
@@ -23,21 +22,19 @@
 
       <div id="urlbar" title="Edit URL"><span id="url-lock"></span><span id="url-text">Search or enter URL</span><button id="url-copy" title="Copy URL"></button></div>
 
-      <div id="scroll">
+      <div id="pager"><div id="space-view" class="page themed">
         <div id="favorites" data-section="favorites"></div>
-        <div id="pager"><div id="space-view">
+        <div id="scroll">
           <div id="space-header"><span class="space-icon"></span><span class="space-name"></span><span class="space-profile"></span></div>
           <div id="pinned" class="list" data-section="pinned" data-parent=""></div>
           <div id="divider"><span class="line"></span><button id="btn-clear" title="Archive all unpinned tabs">Clear</button></div>
           <div id="newtab" class="row"><span class="fav plus"></span><span class="title">New Tab</span></div>
           <div id="today" class="list" data-section="today" data-parent=""></div>
           <div id="dropzone-end"></div>
-        </div></div>
-      </div>
+        </div>
+      </div></div>
 
       <div id="media"></div>
-
-      <div id="toast"></div>
 
       <div id="bottombar">
         <button class="icon-btn" id="btn-archive" title="Archived tabs"></button>
@@ -47,16 +44,8 @@
       </div>
     </aside>
     <div id="resizer"></div>
-    <main id="content">
-      <div id="empty">
-        <div class="empty-mark"></div>
-        <div class="empty-title">Nothing open in this space</div>
-        <div class="empty-sub"><kbd class="mod"></kbd><kbd>T</kbd> to search or open a site</div>
-      </div>
-    </main>
   </div>
   <script src="icons.js"></script>
-  <script src="swipe.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

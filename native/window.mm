@@ -44,6 +44,7 @@ static NSEvent *gMouseDown;
     if ([does isEqual:@"Minimize"]) [ui.window performMiniaturize:nil]; else if (![does isEqual:@"None"]) [ui.window performZoom:nil];
     return reply(nil, nil);
   }
+  if ([channel isEqual:@"haptic"]) { [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:NSHapticFeedbackPatternAlignment performanceTime:NSHapticFeedbackPerformanceTimeNow]; return reply(nil, nil); }
   if (ui.coverOf) { Tell(@"cover.message", @{ @"page" : @(ui.coverOf), @"channel" : channel, @"payload" : payload }); return reply(nil, nil); }
   if ([b[@"ask"] boolValue]) {
     static uint64_t last = 0;
@@ -57,9 +58,19 @@ static NSEvent *gMouseDown;
 }
 @end
 
+// WebKit draws at 60 frames a second in apps unless told otherwise; the Mac's display can do 120.
+static void AsFastAsTheDisplay(WKPreferences *p) {
+  SEL list = NSSelectorFromString(@"_features"), set = NSSelectorFromString(@"_setEnabled:forFeature:");
+  if (![WKPreferences respondsToSelector:list] || ![p respondsToSelector:set]) return;
+  NSArray *all = ((id (*)(id, SEL))[WKPreferences methodForSelector:list])(WKPreferences.class, list);
+  for (id f in all)
+    if ([[f valueForKey:@"key"] isEqual:@"PreferPageRenderingUpdatesNear60FPSEnabled"]) ((void (*)(id, SEL, BOOL, id))[p methodForSelector:set])(p, set, NO, f);
+}
+
 @implementation DriftUI
 - (instancetype)initWithOpaque:(BOOL)opaque {
   WKWebViewConfiguration *c = [WKWebViewConfiguration new];
+  AsFastAsTheDisplay(c.preferences);
   c.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
   c.suppressesIncrementalRendering = NO;
   NSString *bridge = [NSString stringWithContentsOfFile:[Launch.resources stringByAppendingPathComponent:@"ui-bridge.js"] encoding:NSUTF8StringEncoding error:nil] ?: @"";
@@ -155,13 +166,87 @@ static NSEvent *gMouseDown;
 }
 @end
 
+// ---------------------------------------------------------------- what lies over what
+// 0 behind the pages, 1 pages and previews, 5 the sidebar, 6 notices, 7 the command bar.
+static const char kLevel = 0;
+static int LevelOf(NSView *v) { return [objc_getAssociatedObject(v, &kLevel) intValue]; }
+static NSComparisonResult ByLevel(__kindof NSView *x, __kindof NSView *y, void *top) {
+  int a = LevelOf(x), b = LevelOf(y);
+  if (a != b) return a < b ? NSOrderedAscending : NSOrderedDescending;
+  return x == (__bridge NSView *)top ? NSOrderedDescending : y == (__bridge NSView *)top ? NSOrderedAscending : NSOrderedSame;
+}
+// Puts a view on top of its level. One that's already in the window is only brought forward, so a
+// page isn't taken out of the window and drawn again.
+static void Put(NSView *root, NSView *v, int level) {
+  objc_setAssociatedObject(v, &kLevel, @(level), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSArray<NSView *> *all = root.subviews;
+  if (v.superview != root) {
+    for (NSView *x in all) if (LevelOf(x) > level) { [root addSubview:v positioned:NSWindowBelow relativeTo:x]; return; }
+    [root addSubview:v];
+    return;
+  }
+  NSUInteger i = [all indexOfObjectIdenticalTo:v];
+  if (i + 1 == all.count || LevelOf(all[i + 1]) > level) return;
+  [root sortSubviewsUsingFunction:ByLevel context:(__bridge void *)v];
+}
+// A view that's already in its new place comes there from `from`, counted from that place. macOS moves it by itself,
+// at the display's full rate, without Drift or the page having to do anything for each frame. When it's
+// turned round half-way, the two movements add up, so it never jumps.
+typedef NS_ENUM(int, Move) { MoveDock, MovePeek, MoveLeave };
+static void Glide(NSView *v, NSPoint from, Move how) {
+  if ((!from.x && !from.y) || !v.superview || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  CABasicAnimation *a;
+  if (how == MoveLeave) {
+    a = [CABasicAnimation animationWithKeyPath:@"position"];
+    a.duration = 0.15;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  } else { // Arc's springs: a quick one for the floating sidebar, one that doesn't swing for the docked
+    CASpringAnimation *s = [CASpringAnimation animationWithKeyPath:@"position"];
+    double w = 2 * M_PI / (how == MovePeek ? 0.18 : 0.215);
+    s.mass = 1; s.stiffness = w * w; s.damping = 2 * w * (how == MovePeek ? 0.8 : 1);
+    s.duration = how == MovePeek ? 0.3 : 0.32;
+    a = s;
+  }
+  a.additive = YES;
+  NSPoint zero = [v.superview convertPointToLayer:NSZeroPoint], there = [v.superview convertPointToLayer:from];
+  a.fromValue = [NSValue valueWithPoint:NSMakePoint(there.x - zero.x, there.y - zero.y)];
+  a.toValue = [NSValue valueWithPoint:NSZeroPoint];
+  if (@available(macOS 14, *)) if ([a respondsToSelector:@selector(setPreferredFrameRateRange:)]) a.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+  [v.layer addAnimation:a forKey:nil];
+}
+
 // ---------------------------------------------------------------- windows
 @interface DriftRoot : NSView
 @property(weak) DriftWindow *owner;
 @property(strong) NSTrackingArea *edge;
 @end
+// The sidebar's own piece of the window. It floats over the page, with a small gap around it, or stands
+// at the window's left edge with the page beside it. The page is never framed by anything.
+typedef NS_ENUM(int, Side) { SideAway, SideFloating, SideDocked };
+static const CGFloat kGap = 5;
+@interface DriftPanel : NSView
+@property(weak) DriftWindow *owner;
+@property(strong) NSView *clip;
+@end
+// Shown where a page would be, when there's none; and the line between two pages side by side.
+@interface DriftEmpty : NSView
+@property(weak) DriftWindow *owner;
+- (void)show:(Args *)a;
+@end
+// A short message at the bottom of the window.
+@interface DriftNotice : NSView
+@property(weak) DriftWindow *owner;
+@property BOOL clickable;
+- (void)say:(NSString *)text;
+@end
 @interface DriftWindow ()
 @property(strong) NSVisualEffectView *glass;
+@property(strong) DriftPanel *panel;
+@property(strong) DriftEmpty *empty;
+@property(strong) DriftNotice *notice;
+@property Side side;
+@property BOOL floats, leaving; // how the panel looked last; it's on its way out
+@property CGFloat sideWidth;
 @property(weak) DriftUI *ui;
 @property NSPoint buttons;
 @property BOOL buttonsOn, watchingEdge, closing, ended;
@@ -183,6 +268,124 @@ static NSEvent *gMouseDown;
 - (void)tell:(BOOL)inside { Tell(@"win", @{ @"win" : @(self.owner.ident), @"name" : @"edge", @"inside" : @(inside) }); }
 - (void)mouseEntered:(NSEvent *)e { if (e.trackingArea == self.edge) [self tell:YES]; else [super mouseEntered:e]; }
 - (void)mouseExited:(NSEvent *)e { if (e.trackingArea == self.edge) [self tell:NO]; else [super mouseExited:e]; }
+@end
+
+@implementation DriftPanel { NSTrackingArea *_over; }
+- (instancetype)initWithFrame:(NSRect)f {
+  if ((self = [super initWithFrame:f])) {
+    self.wantsLayer = YES;
+    _clip = [[NSView alloc] initWithFrame:self.bounds];
+    _clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _clip.wantsLayer = YES;
+    _clip.layer.masksToBounds = YES;
+    _clip.layer.cornerCurve = kCACornerCurveContinuous;
+    [self addSubview:_clip];
+  }
+  return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (void)look:(BOOL)floats {
+  _clip.layer.cornerRadius = floats ? 11 : 0;
+  _clip.layer.borderWidth = floats ? 0.5 : 0;
+  _clip.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.16].CGColor;
+  NSShadow *s = nil;
+  if (floats) { s = [NSShadow new]; s.shadowColor = [NSColor colorWithWhite:0 alpha:0.34]; s.shadowBlurRadius = 22; s.shadowOffset = NSMakeSize(0, -5); }
+  self.shadow = s;
+}
+- (void)layout {
+  [super layout];
+  // The outline is given, so macOS doesn't have to work it out from the contents on every frame.
+  CGPathRef p = CGPathCreateWithRoundedRect(self.bounds, 11, 11, NULL);
+  self.layer.shadowPath = p;
+  CGPathRelease(p);
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_over) return;
+  _over = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect owner:self userInfo:nil];
+  [self addTrackingArea:_over];
+}
+- (void)tell:(BOOL)inside { Tell(@"win", @{ @"win" : @(self.owner.ident), @"name" : @"side", @"inside" : @(inside) }); }
+- (void)mouseEntered:(NSEvent *)e { [self tell:YES]; }
+- (void)mouseExited:(NSEvent *)e { [self tell:NO]; }
+@end
+
+static NSTextField *Words(CGFloat size, NSFontWeight weight) {
+  NSTextField *t = [NSTextField labelWithString:@""];
+  t.font = [NSFont systemFontOfSize:size weight:weight];
+  t.alignment = NSTextAlignmentCenter;
+  return t;
+}
+@implementation DriftEmpty { NSTextField *_title, *_sub; NSView *_mark; }
+- (instancetype)initWithFrame:(NSRect)f {
+  if ((self = [super initWithFrame:f])) {
+    self.wantsLayer = YES;
+    _mark = [NSView new]; _mark.wantsLayer = YES; _mark.layer.cornerRadius = 14;
+    _title = Words(15, NSFontWeightSemibold); _sub = Words(12, NSFontWeightRegular);
+    for (NSView *v in @[ _mark, _title, _sub ]) [self addSubview:v];
+  }
+  return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (void)show:(Args *)a {
+  self.frame = NSMakeRect([a num:@"x"], [a num:@"y"], [a num:@"width"], [a num:@"height"]);
+  self.layer.backgroundColor = ColorFromCSS([a str:@"color"]).CGColor;
+  BOOL words = [a str:@"title"].length > 0;
+  for (NSView *v in self.subviews) v.hidden = !words;
+  if (!words) return;
+  _mark.layer.backgroundColor = ColorFromCSS([a str:@"mark"]).CGColor;
+  _title.stringValue = [a str:@"title"]; _sub.stringValue = [a str:@"sub"];
+  _title.textColor = ColorFromCSS([a str:@"ink"]); _sub.textColor = [ColorFromCSS([a str:@"ink"]) colorWithAlphaComponent:0.6];
+  CGFloat y = self.bounds.size.height / 2 - 55, w = self.bounds.size.width;
+  _mark.frame = NSMakeRect((w - 44) / 2, y, 44, 44);
+  _title.frame = NSMakeRect(0, y + 58, w, 20);
+  _sub.frame = NSMakeRect(0, y + 82, w, 17);
+}
+- (void)mouseUp:(NSEvent *)e { if (!_title.hidden) Tell(@"win", @{ @"win" : @(self.owner.ident), @"name" : @"empty" }); }
+@end
+
+@implementation DriftNotice { NSTextField *_text; NSTimer *_off; }
+- (instancetype)initWithFrame:(NSRect)f {
+  if ((self = [super initWithFrame:f])) {
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 10;
+    self.layer.backgroundColor = [NSColor colorWithSRGBRed:0.11 green:0.10 blue:0.14 alpha:0.95].CGColor;
+    _text = [NSTextField wrappingLabelWithString:@""];
+    _text.font = [NSFont systemFontOfSize:12.5];
+    _text.textColor = NSColor.whiteColor;
+    _text.selectable = NO;
+    [self addSubview:_text];
+    NSShadow *s = [NSShadow new]; s.shadowColor = [NSColor colorWithWhite:0 alpha:0.3]; s.shadowBlurRadius = 16; s.shadowOffset = NSMakeSize(0, -4);
+    self.shadow = s;
+  }
+  return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (void)place {
+  DriftWindow *w = self.owner;
+  NSSize all = self.superview.bounds.size;
+  CGFloat left = w.side == SideAway ? 14 : w.sideWidth + (w.side == SideFloating ? kGap : 0) + 12;
+  CGFloat room = MIN(380, MAX(160, all.width - left - 14 - 28));
+  NSSize t = [_text sizeThatFits:NSMakeSize(room, 200)];
+  _text.frame = NSMakeRect(14, 10, ceil(MIN(room, t.width)), ceil(t.height));
+  self.frame = NSMakeRect(left, all.height - 14 - ceil(t.height) - 20, _text.frame.size.width + 28, ceil(t.height) + 20);
+}
+- (void)say:(NSString *)text {
+  _text.stringValue = text;
+  BOOL fresh = !self.superview;
+  Put(self.owner.root, self, 6);
+  [self place];
+  if (fresh) {
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    a.fromValue = @0; a.toValue = @1; a.duration = 0.16;
+    [self.layer addAnimation:a forKey:nil];
+  }
+  [_off invalidate];
+  __weak DriftNotice *me = self;
+  _off = [NSTimer scheduledTimerWithTimeInterval:self.clickable ? 5 : MIN(8, MAX(2.4, text.length * 0.07)) repeats:NO block:^(NSTimer *) { [me removeFromSuperview]; }];
+}
+- (NSView *)hitTest:(NSPoint)p { return self.clickable && NSPointInRect([self.superview convertPoint:p toView:self], self.bounds) ? self : nil; }
+- (void)mouseUp:(NSEvent *)e { [self removeFromSuperview]; Tell(@"win", @{ @"win" : @(self.owner.ident), @"name" : @"notice" }); }
 @end
 
 @implementation DriftWindow { DriftRoot *_root; id _watch; }
@@ -222,6 +425,19 @@ static NSEvent *gMouseDown;
   return self;
 }
 - (void)setGlass:(BOOL)on color:(NSColor *)color {
+  if (_panel) { // only the sidebar is see-through
+    if (on && !_glass) {
+      NSVisualEffectView *g = [[NSVisualEffectView alloc] initWithFrame:_panel.clip.bounds];
+      g.material = NSVisualEffectMaterialSidebar;
+      g.state = NSVisualEffectStateActive;
+      g.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [_panel.clip addSubview:g positioned:NSWindowBelow relativeTo:nil];
+      self.glass = g;
+      [self lookOfGlass];
+    } else if (!on) { [_glass removeFromSuperview]; self.glass = nil; }
+    if (color) _panel.clip.layer.backgroundColor = color.alphaComponent > 0 ? color.CGColor : nil;
+    return;
+  }
   if (on && !_glass) {
     NSVisualEffectView *g = [[NSVisualEffectView alloc] initWithFrame:_root.bounds];
     g.material = NSVisualEffectMaterialSidebar;
@@ -234,32 +450,83 @@ static NSEvent *gMouseDown;
   if (color) { _window.backgroundColor = color; _window.opaque = color.alphaComponent >= 1; _root.layer.backgroundColor = color.alphaComponent > 0 ? color.CGColor : nil; }
   else if (on) { _window.opaque = NO; _window.backgroundColor = NSColor.clearColor; _root.layer.backgroundColor = nil; }
 }
+- (void)lookOfGlass { _glass.blendingMode = _floats ? NSVisualEffectBlendingModeWithinWindow : NSVisualEffectBlendingModeBehindWindow; }
+- (NSRect)panelRect {
+  CGFloat h = _root.bounds.size.height, in = _floats ? kGap : 0;
+  return NSMakeRect(_side == SideAway ? -_sideWidth - (_floats ? 48 : 0) : in, in, _sideWidth, h - 2 * in); // 48: its shadow
+}
+- (void)useSide:(DriftUI *)ui width:(CGFloat)width {
+  [_glass removeFromSuperview]; self.glass = nil;
+  self.ui = ui;
+  _sideWidth = width;
+  _floats = YES;
+  DriftPanel *p = self.panel = [[DriftPanel alloc] initWithFrame:[self panelRect]];
+  p.owner = self;
+  [p look:YES];
+  Put(_root, p, 5);
+  _window.opaque = YES;
+  _window.backgroundColor = NSColor.windowBackgroundColor;
+  [p.clip addSubview:ui];
+  ui.frame = p.clip.bounds;
+  ui.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self setGlass:YES color:nil];
+  [self placeButtons];
+}
+- (NSView *)titleBar { return [_window standardWindowButton:NSWindowCloseButton].superview.superview; }
+// `pages`: where the pages come from, counted from their new place (they move aside for a docked sidebar).
+- (void)side:(Side)to width:(CGFloat)width animate:(BOOL)animate pages:(CGFloat)pages {
+  Side was = _side;
+  NSRect before = _panel.frame;
+  _sideWidth = width;
+  _side = to;
+  if (to != SideAway && _floats != (to == SideFloating)) { _floats = to == SideFloating; [_panel look:_floats]; [self lookOfGlass]; }
+  NSRect after = [self panelRect];
+  self.leaving = animate && to == SideAway && was != SideAway;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (self.leaving) [CATransaction setCompletionBlock:^{ self.leaving = NO; [self placeButtons]; }];
+  if (!NSEqualRects(before, after)) _panel.frame = after;
+  [self placeButtons];
+  if (animate && was != to) {
+    CGFloat dx = before.origin.x - after.origin.x;
+    Move how = to == SideAway && was == SideFloating ? MoveLeave : to == SideFloating && was == SideAway ? MovePeek : MoveDock;
+    Glide(_panel, NSMakePoint(dx, 0), how);
+    if (!(_window.styleMask & NSWindowStyleMaskFullScreen)) Glide(self.titleBar, NSMakePoint(dx, 0), how);
+    for (NSView *v in _root.subviews) if (LevelOf(v) < 5) Glide(v, NSMakePoint(pages, 0), how);
+  }
+  [CATransaction commit];
+  if (_notice.superview) [_notice place];
+}
 - (void)useUI:(DriftUI *)ui {
   self.ui = ui;
   [_root addSubview:ui positioned:_glass ? NSWindowAbove : NSWindowBelow relativeTo:_glass];
   [self layout];
 }
 - (void)layout {
-  self.ui.frame = _root.bounds;
+  if (_panel) { _panel.frame = [self panelRect]; if (_notice.superview) [_notice place]; }
+  else self.ui.frame = _root.bounds;
   [self placeButtons];
 }
 // The close, minimise and zoom buttons sit where Arc has them, a little further in than usual.
 - (void)placeButtons {
-  if (_window.styleMask & NSWindowStyleMaskFullScreen) return;
+  if (_window.styleMask & NSWindowStyleMaskFullScreen) { if (_panel) self.titleBar.hidden = NO; return; } // macOS shows it with the menu bar
   NSButton *a = [_window standardWindowButton:NSWindowCloseButton], *b = [_window standardWindowButton:NSWindowMiniaturizeButton], *c = [_window standardWindowButton:NSWindowZoomButton];
   NSView *box = a.superview.superview;
   if (!box) return;
   CGFloat h = a.frame.size.height, w = a.frame.size.width, gap = NSMinX(b.frame) - NSMaxX(a.frame);
   if (gap <= 0 || gap > 20) gap = 6;
+  CGFloat in = _panel && _floats ? kGap : 0; // they belong to the sidebar and go with it
+  BOOL show = _buttonsOn && (!_panel || _side != SideAway || self.leaving);
   NSRect r = box.frame;
-  r.size.height = h + 2 * _buttons.y;
+  if (_panel) { r.origin.x = 0; r.size.width = _sideWidth + in; if (box.hidden == show) box.hidden = !show; } // the rest of the window's top belongs to the page
+  r.size.height = h + 2 * (_buttons.y + in);
   r.origin.y = box.superview.bounds.size.height - r.size.height;
   if (!NSEqualRects(box.frame, r)) box.frame = r;
-  CGFloat x = _buttons.x;
+  CGFloat x = _buttons.x + in;
   for (NSButton *x1 in @[ a, b, c ]) {
     NSPoint p = NSMakePoint(x, (a.superview.frame.size.height - h) / 2);
     if (!NSEqualPoints(x1.frame.origin, p)) [x1 setFrameOrigin:p];
-    if (x1.hidden == _buttonsOn) x1.hidden = !_buttonsOn;
+    if (x1.hidden == show) x1.hidden = !show;
     x += w + gap;
   }
 }
@@ -339,24 +606,43 @@ static void WatchKeys(void) {
 }
 
 // Two fingers across the sidebar change the space. macOS says exactly when fingers touch, move
-// and lift, so nothing has to be guessed from the scrolling itself.
+// and lift, so nothing has to be guessed from the scrolling itself. A mouse has no fingers to tell
+// of: turning its wheel sideways goes one space on.
 static void WatchSwipes(void) {
   static uint64_t view = 0;
-  static double dx = 0, dy = 0;
+  static double dx = 0, dy = 0, ax = 0, ay = 0;
+  static BOOL scrolled = NO; // up or down, before it turned sideways
   static int state = 0; // 0 idle, 1 deciding, 2 swiping, 3 ordinary scrolling
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *e) {
-    if (!e.hasPreciseScrollingDeltas) return e;
-    if (e.phase == NSEventPhaseBegan) {
+    BOOL wheel = e.phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone;
+    if (wheel && fabs(e.scrollingDeltaX) <= fabs(e.scrollingDeltaY)) return e;
+    if (e.phase == NSEventPhaseBegan || wheel) {
       state = 0;
       DriftWindow *w = WindowOf(e.window);
       NSView *hit = w ? [w.window.contentView.superview hitTest:e.locationInWindow] : nil;
       while (hit && ![hit isKindOfClass:DriftUI.class] && ![hit isKindOfClass:DriftPage.class]) hit = hit.superview;
-      if ([hit isKindOfClass:DriftUI.class] && (DriftUI *)hit == w.ui) { state = 1; view = w.ui.ident; dx = dy = 0; }
+      BOOL ours = [hit isKindOfClass:DriftUI.class] && (DriftUI *)hit == w.ui && w.panel;
+      if (wheel) {
+        static double sum = 0, last = 0, rest = 0;
+        if (!ours) return e;
+        if (e.timestamp < rest) return nil;
+        sum = e.timestamp - last < 0.049 ? sum + e.scrollingDeltaX : e.scrollingDeltaX;
+        last = e.timestamp;
+        if (fabs(sum) > 1) { [w.ui send:@"swipe" json:sum > 0 ? @"{\"phase\":\"page\",\"dir\":-1}" : @"{\"phase\":\"page\",\"dir\":1}"]; sum = 0; rest = e.timestamp + 0.25; }
+        return nil;
+      }
+      if (ours) { state = 1; view = w.ui.ident; dx = dy = ax = ay = 0; scrolled = NO; }
       if (Launch.test) Log(@"swipe began at %@ over %@: %d", NSStringFromPoint(e.locationInWindow), hit.className ?: @"nothing", state);
     }
-    if (state == 0 || state == 3) return e;
+    if (state == 0) return e;
     DriftUI *ui = (DriftUI *)ViewWithId(view);
-    if (e.momentumPhase != NSEventPhaseNone) return state == 1 ? e : nil;
+    if (e.momentumPhase != NSEventPhaseNone) return state == 1 || state == 3 ? e : nil;
+    if (state == 3) { // a swipe that set off a little up or down still counts once it's clearly sideways
+      ax = ax * 0.9 + fabs(e.scrollingDeltaX); ay = ay * 0.9 + fabs(e.scrollingDeltaY);
+      if (e.phase != NSEventPhaseChanged || ax < 14 || ax < ay * 1.8) return e;
+      state = 2; scrolled = YES;
+      [ui send:@"swipe" json:@"{\"phase\":\"began\"}"];
+    }
     dx += e.scrollingDeltaX; dy += e.scrollingDeltaY;
     if (state == 1) {
       if (fabs(dx) < 3 && fabs(dy) < 3) return e;
@@ -367,15 +653,13 @@ static void WatchSwipes(void) {
     BOOL over = e.phase == NSEventPhaseEnded || e.phase == NSEventPhaseCancelled;
     [ui send:@"swipe" json:[NSString stringWithFormat:@"{\"phase\":\"%@\",\"dx\":%.2f,\"t\":%.4f}", e.phase == NSEventPhaseEnded ? @"ended" : e.phase == NSEventPhaseCancelled ? @"cancelled" : @"moved", e.scrollingDeltaX, e.timestamp]];
     if (over) state = 4; // the rest is momentum, which a swipe doesn't use
-    return nil;
+    return over && scrolled ? e : nil;
   }];
 }
 
 // ---------------------------------------------------------------- what the logic can ask for
 static DriftWindow *Win(Args *a) { DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]); if (!w) Fail(@"that window is closed"); return w; }
 static NSView *V(Args *a) { NSView *v = ViewWithId((uint64_t)[a num:@"view"]); if (!v) Fail(@"that view is closed"); return v; }
-
-static NSComparisonResult OnTop(__kindof NSView *x, __kindof NSView *y, void *top) { return x == (__bridge NSView *)top ? NSOrderedDescending : y == (__bridge NSView *)top ? NSOrderedAscending : NSOrderedSame; }
 
 void InstallWindowOps(void) {
   auto o = Ops();
@@ -386,7 +670,27 @@ void InstallWindowOps(void) {
     EngineCall(@"window", w, @{ @"op" : @"setActiveProfile", @"profile" : @([a num:@"profile"]) });
     return @(w);
   };
-  o[@"win.ui"] = ^id(Args *a) { [Win(a) useUI:(DriftUI *)V(a)]; return nil; };
+  o[@"win.ui"] = ^id(Args *a) { if ([a has:@"side"]) [Win(a) useSide:(DriftUI *)V(a) width:[a num:@"side"]]; else [Win(a) useUI:(DriftUI *)V(a)]; return nil; };
+  o[@"win.side"] = ^id(Args *a) { [Win(a) side:(Side)(int)[a num:@"to"] width:[a num:@"width"] animate:[a flag:@"animate"] pages:[a num:@"pages"]]; return nil; };
+  o[@"win.empty"] = ^id(Args *a) {
+    DriftWindow *w = Win(a);
+    w.root.layer.backgroundColor = ColorFromCSS([a str:@"color"]).CGColor;
+    if (![a flag:@"on"]) { [w.empty removeFromSuperview]; return nil; }
+    if (!w.empty) { w.empty = [[DriftEmpty alloc] initWithFrame:NSZeroRect]; w.empty.owner = w; }
+    Put(w.root, w.empty, 0);
+    [w.empty show:a];
+    return nil;
+  };
+  o[@"win.notice"] = ^id(Args *a) {
+    DriftWindow *w = Win(a);
+    if (!w.notice) { w.notice = [[DriftNotice alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)]; w.notice.owner = w; }
+    w.notice.clickable = [a flag:@"clickable"];
+    [w.notice say:[a str:@"text"]];
+    return nil;
+  };
+  static int menus = 0; // open now
+  [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *) { menus++; }];
+  [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *) { menus = MAX(0, menus - 1); }];
   o[@"win.info"] = ^id(Args *a) {
     DriftWindow *w = Win(a);
     NSDictionary *(^r)(NSRect) = ^(NSRect f) { NSPoint p = TopLeft(NSMakePoint(NSMinX(f), NSMaxY(f))); return @{ @"x" : @(p.x), @"y" : @(p.y), @"width" : @(f.size.width), @"height" : @(f.size.height) }; };
@@ -396,6 +700,7 @@ void InstallWindowOps(void) {
     d[@"minimized"] = @(w.window.miniaturized);
     d[@"zoomed"] = @(w.window.zoomed);
     d[@"visible"] = @(w.window.visible);
+    d[@"busy"] = @(menus > 0 || (NSEvent.pressedMouseButtons & 3)); // a menu is open, or something's being dragged
     d[@"number"] = @(w.window.windowNumber);
     return d;
   };
@@ -469,16 +774,8 @@ void InstallWindowOps(void) {
   };
   o[@"view.radius"] = ^id(Args *a) { NSView *v = V(a); v.wantsLayer = YES; v.layer.cornerRadius = [a num:@"radius"]; v.layer.masksToBounds = YES; return nil; };
   o[@"view.color"] = ^id(Args *a) { NSView *v = V(a); if ([v isKindOfClass:DriftPage.class]) v.layer.backgroundColor = ColorFromCSS([a str:@"color"]).CGColor; return nil; };
-  // Puts a view in the window, on top. One that's already there is only brought forward, so a
-  // page isn't taken out of the window and drawn again.
-  o[@"view.add"] = ^id(Args *a) {
-    DriftWindow *w = Win(a);
-    NSView *v = V(a);
-    if (v.superview != w.root) { [w.root addSubview:v]; return nil; }
-    if (w.root.subviews.lastObject == v) return nil;
-    [w.root sortSubviewsUsingFunction:OnTop context:(__bridge void *)v];
-    return nil;
-  };
+  o[@"view.add"] = ^id(Args *a) { Put(Win(a).root, V(a), [a has:@"level"] ? (int)[a num:@"level"] : 1); return nil; };
+  o[@"view.glide"] = ^id(Args *a) { Glide(V(a), NSMakePoint([a num:@"x"], [a num:@"y"]), MoveDock); return nil; };
   o[@"view.remove"] = ^id(Args *a) { [V(a) removeFromSuperview]; return nil; };
   o[@"view.focus"] = ^id(Args *a) {
     NSView *v = V(a);

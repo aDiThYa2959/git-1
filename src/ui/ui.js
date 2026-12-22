@@ -8,10 +8,7 @@ const MOD = isMac ? '⌘' : 'Ctrl';
 document.documentElement.classList.toggle('mac', isMac);
 
 let state = null;
-let lastSpaceId = null;
-let lastProfile = null;
-let swipeSpeed = 0; // how fast, in space-widths per second
-let swipeDir = 0; // set when a swipe switches space, so the new space slides in from that side
+let shownId = null; // the space on show
 const failedIcons = new Set();
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let editing = false;
@@ -48,8 +45,6 @@ $('#btn-newspace').innerHTML = ICONS.plus;
 $('#url-copy').innerHTML = ICONS.link;
 $('#btn-downloads').insertAdjacentHTML('afterbegin', ICONS.download);
 $('#newtab .fav').innerHTML = ICONS.plus;
-$('kbd.mod').textContent = MOD;
-$('#btn-sidebar').title = `Hide sidebar (${MOD}S)`;
 if (!isMac) {
   $('#traffic').innerHTML =
     '<button class="win-dot close" data-win="close" title="Close"></button>' +
@@ -166,6 +161,8 @@ function iconFailed(img) {
   img.replaceWith(s);
 }
 
+function watchIcons(el) { el.querySelectorAll('img[data-letter]').forEach(img => { if (!img.onerror) img.onerror = () => iconFailed(img); }); }
+
 function setHTML(el, html, { animateNew = false } = {}) {
   if (lastHTML[el.id] === html) return;
   const first = !(el.id in lastHTML);
@@ -173,7 +170,7 @@ function setHTML(el, html, { animateNew = false } = {}) {
   tpl.innerHTML = html;
   const added = [];
   morphChildren(el, tpl.content, added);
-  el.querySelectorAll('img[data-letter]').forEach(img => { if (!img.onerror) img.onerror = () => iconFailed(img); });
+  watchIcons(el);
   if (animateNew && !first && !reduceMotion()) {
     for (const n of added) {
       const row = n.classList.contains('row') ? n : n.querySelector(':scope > .row');
@@ -182,12 +179,6 @@ function setHTML(el, html, { animateNew = false } = {}) {
       row.addEventListener('animationend', () => row.classList.remove('appear'), { once: true });
     }
   }
-}
-
-function restartAnimation(el, cls) {
-  el.classList.remove(cls);
-  void el.offsetWidth;
-  el.classList.add(cls);
 }
 
 // ------------------------------------------------------------------ colours
@@ -215,8 +206,20 @@ function themeLook(sp) {
   const other = darkBase ? '#17151d' : '#ffffff';
   const worst = (c) => Math.min(...seen.map(s => contrast(rgbOf(c), s)));
   const use = seen.length && worst(ink) < 2.6 && worst(other) > worst(ink) ? other : ink;
-  return { th, show, under, ink: use, lightInk: lum(rgbOf(use)) > 0.4 };
+  return { th, show, under, ink: use, lightInk: lum(rgbOf(use)) > 0.4, seen };
 }
+// The same in three plain colours, for the part of the window where no page is.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function plainLook(sp) {
+  const look = themeLook(sp);
+  const hex = (c) => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+  const own = rgbOf(sp.color) || [0.49, 0.42, 0.95];
+  const night = sp.private || dark.matches;
+  const base = night ? [0.106, 0.102, 0.125] : [0.965, 0.957, 0.945];
+  const all = look && look.seen.length ? look.seen : [own.map((v, i) => v * (night ? 0.24 : 0.4) + base[i] * (night ? 0.76 : 0.6))];
+  return { color: hex(all[0].map((_, i) => all.reduce((n, c) => n + c[i], 0) / all.length)), ink: look ? hex(rgbOf(look.ink)) : night ? '#f2f0f7' : '#1d1b24', mark: hex(own) };
+}
+dark.addEventListener('change', () => { if (state) drawFrame(activeSpace()); });
 
 // Puts a space's look on an element (see ui.css). Background layers also get the gradient.
 function dress(el, sp, { background = false } = {}) {
@@ -243,7 +246,7 @@ const bg = { on: $('#bg').children[0], next: $('#bg').children[1], key: '', next
 for (const el of [bg.on, bg.next]) el.classList.add('themed');
 const lookOf = (sp) => JSON.stringify([sp.color, sp.theme || 0, sp.strength || 0, !!sp.private]);
 const under = (t) => 1 - t ** 3; // the old layer stays nearly full until the new one covers it
-function stopBg() { bg.anims.forEach(a => a.cancel()); bg.anims = []; }
+function stopBg() { bg.anims.forEach(a => a.cancel()); bg.anims = []; bg.done = null; }
 function blendBg(sp, t) { // t: 0 = current space's colours, 1 = sp's
   stopBg();
   const key = lookOf(sp);
@@ -268,7 +271,8 @@ function finishBg(ms, back = false) { // carry on from wherever the swipe left i
   const a = bg.next.animate(steps.map(t => ({ opacity: t })), o);
   const b = bg.on.animate(steps.map(t => ({ opacity: under(t) })), o);
   bg.anims = [a, b];
-  a.onfinish = () => {
+  a.onfinish = bg.done = () => {
+    bg.done = null;
     if (!back) { [bg.on, bg.next] = [bg.next, bg.on]; bg.on.classList.add('on'); bg.next.classList.remove('on'); bg.key = bg.nextKey; bg.nextKey = ''; }
     a.cancel(); b.cancel();
     settleBg();
@@ -286,140 +290,240 @@ function setBg(sp) {
   }
   if (bg.anims.length && bg.nextKey === key) return; // already on its way there
   blendBg(sp, bg.nextKey === key ? bg.t : 0);
-  finishBg(380);
+  finishBg(280);
 }
-
-// ------------------------------------------------------------------ motion
-// Movement follows a spring that starts at the speed your fingers had. The curve is handed to
-// the browser as one animation, so it runs on the GPU without waking this page every frame.
-const STIFF = 17; // 1/s: how firmly it settles
-const springAt = (sec, v) => 1 - (1 + (STIFF - v) * sec) * Math.exp(-STIFF * sec); // 0 → 1
-function springCurve(v = 0) {
-  const speed = Math.max(-6, Math.min(STIFF * 1.35, v));
-  const ms = 420;
-  const pts = Array.from({ length: 29 }, (_, i) => (i === 28 ? 1 : springAt((i / 28) * (ms / 1000), speed)).toFixed(4));
-  return { duration: ms, easing: `linear(${pts.join(', ')})` };
-}
-const shiftOf = (el) => { const t = getComputedStyle(el).transform; return t === 'none' ? 0 : new DOMMatrix(t).m41; };
 
 // ------------------------------------------------------------------ moving between spaces
-const spaceView = $('#space-view');
+// Each space is a page: its favorites on top, its tabs below. Two fingers move the page along with
+// them, with the neighbouring one already beside it; letting go sends it on to the nearest page, or
+// to the next one if the fingers were still moving. Spaces that share their favorites (one Arc
+// profile) only move the tabs, and the favorites stay where they are.
 const pager = $('#pager');
-let ghost = null; // { el, dir, spaceId }: a still copy of the neighbouring space
-const pageW = () => pager.clientWidth + 14;
+const spaceView = $('#space-view');
+const lists = $('#scroll');
+const scrolled = new Map(); // space id -> how far down its tabs were scrolled
+const pageW = () => pager.clientWidth;
+const profileOf = (sp) => sp.profile || 'Default';
+const shown = () => state.spaces.find(sp => sp.id === shownId);
+const blank = lists.cloneNode(true); // an empty page's tabs
+let ghost = null; // the neighbouring space: { el, id, dir, html, movers }
+let x = 0; // how far the current page is from its place
+let flight = null; // the pages are moving by themselves: { id, anims }
 
-function dropGhost() { if (ghost) { ghost.el.remove(); ghost = null; } }
-function stopSlide() {
-  const x = shiftOf(spaceView);
-  for (const el of [spaceView, ghost && ghost.el]) if (el) el.getAnimations().forEach(a => a.cancel());
-  return x;
-}
-function fillGhost(el, sp) {
-  $('.space-icon', el).textContent = sp.icon;
-  $('.space-name', el).textContent = sp.name;
-  const profile = sp.profile || 'Default';
-  $('.space-profile', el).textContent = profile === 'Default' ? '' : profile;
-  $('#pinned', el).innerHTML = renderList(sp.pinned, 'pinned', sp);
-  $('#today', el).innerHTML = renderList(sp.today, 'today', sp);
+function dropGhost() {
+  if (!ghost) return;
+  ghost.el.remove();
+  for (const [own] of ghost.movers) { own.style.transform = ''; own.classList.remove('moving'); }
+  ghost = null;
 }
 function makeGhost(sp, dir) {
-  if (ghost && ghost.spaceId === sp.id && ghost.dir === dir) return;
+  if (ghost && ghost.id === sp.id && ghost.dir === dir) return;
   dropGhost();
-  const el = spaceView.cloneNode(true);
+  const el = spaceView.cloneNode(false);
   el.removeAttribute('style');
-  el.className = 'ghost themed';
+  el.className = 'page ghost themed';
   el.setAttribute('aria-hidden', 'true');
-  fillGhost(el, sp);
+  const fav = $('#favorites').cloneNode(false);
+  const list = blank.cloneNode(true);
+  el.append(fav, list);
+  const html = { favorites: favoritesHTML(sp), pinned: renderList(sp.pinned, 'pinned', sp), today: renderList(sp.today, 'today', sp) };
+  for (const k of Object.keys(html)) { const at = $('#' + k, el); at.innerHTML = html[k]; watchIcons(at); }
+  drawHeader(el, sp);
   dress(el, sp);
+  const shared = profileOf(sp) === profileOf(shown());
+  if (shared) fav.style.visibility = 'hidden';
+  const movers = [shared ? [lists, list] : [spaceView, el]];
+  for (const pair of movers) for (const m of pair) m.classList.add('moving');
   pager.appendChild(el);
-  ghost = { el, dir, spaceId: sp.id };
+  list.scrollTop = scrolled.get(sp.id) || 0;
+  ghost = { el, id: sp.id, dir, html, movers };
 }
-// While swiping: x is how far the current space has been moved (negative = towards the next).
-function dragSpaces(x) {
-  const ids = state.spaces;
-  const i = ids.findIndex(s => s.id === activeSpace().id);
-  const dir = x < 0 ? 1 : -1;
-  const target = x === 0 ? null : ids[i + dir];
-  if (target) {
-    makeGhost(target, dir);
-    ghost.el.style.transform = `translateX(${(x + dir * pageW()).toFixed(1)}px)`;
-    blendBg(target, Math.min(1, Math.abs(x) / pageW()));
-  } else { dropGhost(); if (bg.t) blendBg(activeSpace(), 0); }
-  spaceView.style.transform = x ? `translateX(${x.toFixed(1)}px)` : '';
+const shift = (px) => `translateX(${px.toFixed(2)}px)`;
+function place() {
+  if (!ghost) { spaceView.style.transform = x ? shift(x) : ''; spaceView.classList.toggle('moving', !!x); return; }
+  for (const [own, other] of ghost.movers) { own.style.transform = shift(x); other.style.transform = shift(x + ghost.dir * pageW()); }
 }
-function slide(el, from, to, curve) {
-  el.style.transform = to ? `translateX(${to}px)` : '';
-  return el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], curve);
+// Past the first and last space there's nothing, and the page only gives a little.
+const rubber = (d) => Math.sign(d) * 255 * (1 - 1 / (0.15 * Math.abs(d) / 255 + 1));
+function follow(to) { // to: where the fingers want the page
+  const i = state.spaces.findIndex(sp => sp.id === shownId);
+  const dir = to < 0 ? 1 : -1;
+  const next = to ? state.spaces[i + dir] : null;
+  if (next) {
+    x = Math.max(-pageW(), Math.min(pageW(), to));
+    if (!ghost && x) { spaceView.style.transform = ''; spaceView.classList.remove('moving'); }
+    makeGhost(next, dir);
+    blendBg(next, Math.abs(x) / pageW());
+  } else {
+    dropGhost();
+    x = rubber(to);
+    if (bg.t) blendBg(state.spaces[i], 0);
+  }
+  place();
 }
-function springBack(v = 0) {
-  const x = stopSlide();
-  if (!x || reduceMotion()) { spaceView.style.transform = ''; dropGhost(); if (bg.next.classList.contains('fading')) { stopBg(); settleBg(); } return; }
-  const curve = springCurve(v);
-  const g = ghost;
-  slide(spaceView, x, 0, curve).onfinish = () => { if (g && ghost === g) dropGhost(); };
-  if (g) slide(g.el, x + g.dir * pageW(), g.dir * pageW(), curve);
-  finishBg(curve.duration * 0.7, true);
+// A spring without a swing, 0.25 s long, that starts at the speed the fingers had. It's worked out
+// beforehand and handed over whole, so macOS plays it at the display's own rate, whatever Drift or
+// the page are busy with meanwhile.
+const OMEGA = 2 * Math.PI / 0.25;
+function fly(to, speed, id) {
+  const from = x - to;
+  const b = Math.sign(speed + OMEGA * from) === Math.sign(from) ? speed + OMEGA * from : 0; // never past its place
+  const at = (t) => to + (from + b * t) * Math.exp(-OMEGA * t);
+  let end = 0.12;
+  while (end < 0.6 && Math.abs(at(end) - to) > 0.4) end += 1 / 120;
+  const n = Math.ceil(end * 120);
+  const path = Array.from({ length: n + 1 }, (_, k) => (k === n ? to : at(end * k / n)));
+  const o = { duration: end * 1000, easing: 'linear', fill: 'both' };
+  const moves = ghost ? ghost.movers.flatMap(([own, other]) => [[own, 0], [other, ghost.dir * pageW()]]) : [[spaceView, 0]];
+  const anims = moves.map(([el, off]) => el.animate(path.map(p => ({ transform: shift(p + off) })), o));
+  const mine = flight = { id, anims };
+  anims[0].onfinish = () => { if (flight === mine) land(); };
+  finishBg(end * 1000 * 0.9, !id);
 }
-// Called while drawing a different space: `old` is a copy of the space being left.
-function slideToSpace(old, x, dir, v) {
-  if (reduceMotion()) return;
-  const w = pageW();
-  old.className = 'ghost themed';
-  dropGhost();
-  pager.appendChild(old);
-  ghost = { el: old, dir: -dir, spaceId: null };
-  const g = ghost;
-  const curve = springCurve(v);
-  slide(old, x, -dir * w, curve);
-  slide(spaceView, x + dir * w, 0, curve).onfinish = () => { if (ghost === g) dropGhost(); };
+// Ends the movement where it is now. Returns how far the page on show then is from its place.
+function land() {
+  if (!flight) return x;
+  const { id, anims } = flight;
+  const el = ghost ? ghost.movers[0][0] : spaceView;
+  const t = getComputedStyle(el).transform;
+  x = t === 'none' ? 0 : new DOMMatrix(t).m41;
+  anims.forEach(a => a.cancel());
+  flight = null;
+  if (id && ghost) { // the neighbour is now the space on show: its rows move over as they are
+    const g = ghost;
+    x += g.dir * pageW();
+    if (Math.abs(x) < 0.6) x = 0;
+    scrolled.set(shownId, lists.scrollTop);
+    for (const k of Object.keys(g.html)) { $('#' + k, spaceView).replaceChildren(...$('#' + k, g.el).childNodes); lastHTML[k] = g.html[k]; }
+    const sp = state.spaces.find(s => s.id === id);
+    shownId = id;
+    const top = $('#scroll', g.el).scrollTop;
+    dropGhost();
+    if (sp) { drawHeader(spaceView, sp); dress(spaceView, sp); }
+    lists.scrollTop = top;
+    if (bg.done) bg.done();
+  } else if (Math.abs(x) < 0.6) { x = 0; dropGhost(); }
+  place();
+  if (pendingRender) render();
+  return x;
+}
+function turnTo(id, dir, speed = 0) {
+  const sp = state.spaces.find(s => s.id === id);
+  makeGhost(sp, dir);
+  place();
+  if (bg.nextKey !== lookOf(sp) || !bg.next.classList.contains('fading')) blendBg(sp, 0);
+  fly(-dir * pageW(), speed, id);
+}
+
+let sw = null; // two fingers are on the sidebar: { x, from, trail, near }
+const canSwipe = () => state && shown() && !editing && !dragging && state.spaces.length > 1;
+function letGo(t) {
+  const { trail } = sw;
+  sw = null;
+  // Speed over the last moments; none if the fingers had stopped before they were lifted.
+  const late = trail.filter(p => p.t > t - 0.06);
+  const speed = late.reduce((n, p) => n + p.d, 0) / Math.max(0.016, late.length ? t - late[0].t : 1);
+  const at = -x / pageW();
+  const to = Math.max(-1, Math.min(1, Math.abs(speed) >= 5 ? (speed < 0 ? Math.floor(at) + 1 : Math.ceil(at) - 1) : Math.round(at)));
+  if (reduceMotion()) { const g = ghost; x = 0; dropGhost(); place(); stopBg(); settleBg(); if (to && g) dispatch('switch-space', { id: g.id }); return; }
+  if (to && ghost && ghost.dir === to) go(ghost.id, to, speed); else if (x) fly(0, Math.sign(speed) === -Math.sign(x) ? speed : 0, null); else dropGhost();
+}
+// The space changes here first and in the rest of Drift a moment later, when the movement has been
+// handed over: opening the other space's page is the busiest moment there is.
+let hoped = null; // where a swipe went that Drift hasn't confirmed yet
+let turn = 0;
+function go(id, dir, speed) {
+  state.activeSpaceId = id;
+  hoped = id;
+  const mine = ++turn;
+  turnTo(id, dir, speed);
+  drawFrame(activeSpace());
+  setTimeout(() => dispatch('switch-space', { id, turn: mine }), 34);
+}
+drift.onSwipe(({ phase, dx, t, dir }) => {
+  if (!canSwipe()) return;
+  if (phase === 'page') { // a mouse wheel turned sideways
+    if (sw || flight) return;
+    const next = state.spaces[state.spaces.findIndex(sp => sp.id === shownId) + dir];
+    if (next) go(next.id, dir, 0);
+    return;
+  }
+  if (phase === 'began') {
+    land();
+    if (flight) land(); // another space had been chosen meanwhile
+    sw = { from: x, sum: 0, trail: [], near: 0 };
+    if (x) follow(x);
+    return;
+  }
+  if (!sw) return;
+  if (phase !== 'moved') { letGo(phase === 'ended' ? t : t + 1); return; }
+  sw.sum += dx * 0.5; // like Arc, the page moves half as far as macOS would scroll
+  sw.trail.push({ t, d: dx * 0.5 });
+  if (sw.trail.length > 24) sw.trail.shift();
+  follow(sw.from + sw.sum);
+  const near = Math.round(-x / pageW());
+  if (near !== sw.near) { sw.near = near; drift.haptic(); }
+});
+
+// ------------------------------------------------------------------ drawing
+const favoritesOf = (sp) => state.favorites.filter(f => f.type === 'tab' && profileOf(f) === profileOf(sp));
+const favoritesHTML = (sp) => favoritesOf(sp).map((f) => {
+  const act = sp.activeTabId === f.id || (sp.split && (sp.split.a === f.id || sp.split.b === f.id));
+  return `<div class="fav-tile ${act ? 'active' : ''} ${state.loaded.includes(f.id) ? '' : 'unloaded'}" data-id="${f.id}" draggable="true" title="${esc(titleOf(f))}">${favIcon(f)}</div>`;
+}).join('');
+function drawHeader(el, sp) { // el: a page
+  $('#btn-clear', el).style.display = sp.today.length ? '' : 'none';
+  $('.space-icon', el).textContent = sp.icon;
+  $('.space-name', el).textContent = sp.name;
+  const p = $('.space-profile', el);
+  p.textContent = profileOf(sp) === 'Default' ? '' : profileOf(sp);
+  p.title = p.textContent ? `This space signs in with the separate “${p.textContent}” profile` : '';
 }
 
 function render() {
   if (!state) return;
-  if (editing || dragging) { pendingRender = true; return; }
-  pendingRender = false;
   const sp = activeSpace();
+  if (editing || dragging || sw) { pendingRender = true; return; }
+  if (flight) {
+    pendingRender = true;
+    if (flight.id === sp.id || (!flight.id && shownId === sp.id)) { drawFrame(sp); return; }
+    pendingRender = false;
+    land(); // somewhere else was chosen meanwhile
+  }
+  pendingRender = false;
+  drawFrame(sp);
+  if (shownId && shownId !== sp.id && shown() && !reduceMotion() && !document.hidden) {
+    const ids = state.spaces.map(s => s.id);
+    turnTo(sp.id, ids.indexOf(sp.id) > ids.indexOf(shownId) ? 1 : -1);
+    pendingRender = true;
+    return;
+  }
+  const same = shownId === sp.id;
+  if (!same) { if (shownId) scrolled.set(shownId, lists.scrollTop); shownId = sp.id; }
+  dress(spaceView, sp);
+  setBg(sp);
+  drawHeader(spaceView, sp);
+  setHTML($('#favorites'), favoritesHTML(sp));
+  setHTML($('#pinned'), renderList(sp.pinned, 'pinned', sp), { animateNew: same });
+  setHTML($('#today'), renderList(sp.today, 'today', sp), { animateNew: same });
+  if (!same) lists.scrollTop = scrolled.get(sp.id) || 0;
+}
+
+// Everything around the page: buttons, address, the row of spaces.
+let lookSent = '';
+function drawFrame(sp) {
   const st = state.settings;
   const root = document.documentElement;
-  const spaceChanged = !!lastSpaceId && lastSpaceId !== sp.id;
-  let leaving = null; // a copy of the space we're leaving, and where it was on screen
-  if (spaceChanged && !reduceMotion()) {
-    const x = stopSlide();
-    const el = spaceView.cloneNode(true);
-    const was = state.spaces.find(x2 => x2.id === lastSpaceId);
-    if (was) dress(el, was); else el.style.cssText = root.style.cssText;
-    leaving = { el, x };
-  }
   root.classList.toggle('lowpower', !!state.lowPower);
-  dress(root, sp);
-  setBg(sp);
-  root.style.setProperty('--sidebar-w', st.sidebarWidth + 'px');
   root.classList.toggle('fs', !!state.windowFullscreen);
-  syncSidebar(st.sidebarVisible !== false);
+  root.style.setProperty('--win-w', `${state.windowWidth || 1400}px`);
+  dress(root, sp);
+  const stays = st.sidebarVisible !== false;
+  root.classList.toggle('stays', stays);
+  $('#btn-sidebar').title = `${stays ? 'Let the sidebar float' : 'Keep the sidebar open'} (${MOD}S)`;
+  const plain = plainLook(sp);
+  if (JSON.stringify(plain) !== lookSent) { lookSent = JSON.stringify(plain); dispatch('look', plain); }
 
-  // favorites (each profile has its own set, like Arc); they fade over when the profile changes
-  const profile = sp.profile || 'Default';
-  if (lastProfile !== null && lastProfile !== profile && !reduceMotion()) restartAnimation($('#favorites'), 'fade-in');
-  lastProfile = profile;
-  setHTML($('#favorites'), state.favorites.filter(f => f.type === 'tab' && (f.profile || 'Default') === profile).map(f => {
-    const loaded = state.loaded.includes(f.id);
-    const act = sp.activeTabId === f.id || (sp.split && (sp.split.a === f.id || sp.split.b === f.id));
-    return `<div class="fav-tile ${act ? 'active' : ''} ${loaded ? '' : 'unloaded'}" data-id="${f.id}" draggable="true" title="${esc(titleOf(f))}">${favIcon(f, 18)}</div>`;
-  }).join(''));
-
-  // space header
-  if (!editing) {
-    $('#space-header .space-icon').textContent = sp.icon;
-    $('#space-header .space-name').textContent = sp.name;
-    $('#space-header .space-profile').textContent = profile === 'Default' ? '' : profile;
-    $('#space-header .space-profile').title = profile === 'Default' ? '' : `This space signs in with the separate “${profile}” profile`;
-  }
-
-  setHTML($('#pinned'), renderList(sp.pinned, 'pinned', sp), { animateNew: !spaceChanged });
-  setHTML($('#today'), renderList(sp.today, 'today', sp), { animateNew: !spaceChanged });
-  $('#btn-clear').style.display = sp.today.length ? '' : 'none';
-
-  // spaces bar
   setHTML($('#spaces'), state.spaces.map((s, i) =>
     `<button class="space-btn ${s.id === sp.id ? 'active' : ''}" data-space="${s.id}" title="${esc(s.name)}${i < 9 ? ` (Ctrl+${i + 1})` : ''}">${esc(s.icon)}</button>`).join(''));
   $('#btn-archive').title = `Archived tabs (${state.archiveCount})`;
@@ -434,171 +538,20 @@ function render() {
 
   renderMedia(state.media);
 
-  // slide when the space changes (direction follows the order of the space icons)
-  if (spaceChanged) {
-    const ids = state.spaces.map(x => x.id);
-    const from = ids.indexOf(lastSpaceId);
-    const dir = swipeDir || (from < 0 || ids.indexOf(sp.id) > from ? 1 : -1);
-    if (leaving) {
-      leaving.el.style.top = `${-$('#scroll').scrollTop}px`;
-      $('#scroll').scrollTop = 0;
-      slideToSpace(leaving.el, leaving.x, dir, swipeSpeed);
-    } else $('#scroll').scrollTop = 0;
-  }
-  swipeDir = 0;
-  swipeSpeed = 0;
-  lastSpaceId = sp.id;
-
   // url bar + nav buttons
   const active = sp.activeTabId ? findItem(sp.activeTabId) : null;
   const lv = active ? state.live[active.id] || {} : {};
   const urlText = $('#url-text');
-  if (active) {
-    urlText.textContent = host(active.url) || active.url;
-    urlText.classList.remove('placeholder');
-    $('#url-lock').innerHTML = /^https:/.test(active.url) ? ICONS.lock : '';
-    $('#urlbar').title = active.url;
-    $('#url-copy').classList.add('on');
-  } else {
-    $('#url-copy').classList.remove('on');
-    urlText.textContent = 'Search or enter URL';
-    urlText.classList.add('placeholder');
-    $('#url-lock').innerHTML = '';
-    $('#urlbar').title = '';
-  }
+  urlText.textContent = active ? host(active.url) || active.url : 'Search or enter URL';
+  urlText.classList.toggle('placeholder', !active);
+  $('#url-lock').innerHTML = active && /^https:/.test(active.url) ? ICONS.lock : '';
+  $('#urlbar').title = active ? active.url : '';
+  $('#url-copy').classList.toggle('on', !!active);
   $('#btn-back').disabled = !lv.canGoBack;
   $('#btn-forward').disabled = !lv.canGoForward;
   $('#btn-reload').innerHTML = lv.loading ? ICONS.stop : ICONS.reload;
   $('#btn-reload').title = lv.loading ? 'Stop' : 'Reload';
-
-  // content panes
-  const content = $('#content');
-  const wantPanes = sp.split ? 2 : 1;
-  let panes = [...content.querySelectorAll('.pane')];
-  while (panes.length < wantPanes) { const p = document.createElement('div'); p.className = 'pane'; content.insertBefore(p, $('#empty')); panes.push(p); }
-  while (panes.length > wantPanes) panes.pop().remove();
-  panes.forEach((p, i) => p.classList.toggle('focused', !!sp.split && ((i === 0 && sp.split.focus === 'a') || (i === 1 && sp.split.focus === 'b'))));
-  document.body.classList.toggle('no-tab', !sp.activeTabId);
-
-  // Under a page that fills the window, no animation frames may come: don't wait for one.
-  if (document.hidden || document.body.classList.contains('undocked')) reportLayout(); else requestAnimationFrame(reportLayout);
 }
-
-// Where the page goes. While the sidebar is moving, the page only shifts sideways (`dx`): it
-// isn't resized until the end, so the site lays itself out once instead of on every frame.
-let baseRects = [];
-function measure() {
-  baseRects = [...document.querySelectorAll('#content .pane')].map(p => {
-    const r = p.getBoundingClientRect();
-    return { x: r.left - side.dx, y: r.top - side.dy, width: r.width, height: r.height };
-  });
-}
-let lastLayout = '';
-function sendLayout() {
-  const panes = baseRects.map(r => ({ ...r, x: r.x + side.dx, y: r.y + side.dy, radius: side.radius }));
-  const key = JSON.stringify(panes);
-  if (key === lastLayout) return;
-  lastLayout = key;
-  drift.reportLayout(panes);
-}
-function reportLayout() { if (side.busy) return; measure(); sendLayout(); }
-
-// ------------------------------------------------------------------ showing and hiding the sidebar
-// p: 0 = away, 1 = fully out. "undocked" = the page fills the whole window, edge to edge, and
-// the sidebar, if it's out, has pushed it aside (and down a little, with rounded corners, so it
-// lines up with where the page sits when the sidebar stays).
-const side = { docked: null, p: 1, dx: 0, dy: 0, radius: 10, target: 1, busy: false, raf: 0, edge: false };
-const gapPx = 8;
-const sideWidth = () => (state ? state.settings.sidebarWidth : 260);
-function placeSidebar(p) {
-  side.p = p;
-  const undocked = document.body.classList.contains('undocked');
-  side.dx = undocked ? Math.round(sideWidth() * p) : 0;
-  side.dy = undocked ? Math.round(gapPx * p) : 0;
-  side.radius = undocked ? Math.round(10 * p) : 10;
-  $('#sidebar').style.transform = p >= 1 ? '' : `translateX(${((p - 1) * (sideWidth() + 2)).toFixed(1)}px)`;
-  $('#content').style.transform = side.dx ? `translate(${side.dx}px, ${side.dy}px)` : '';
-  $('#content').style.setProperty('--pane-r', side.radius + 'px');
-  $('#sidebar').classList.toggle('away', p <= 0);
-}
-// Uncovers a sliver of this document, so it wakes up and can draw the animation that follows.
-function wake() {
-  if (!document.hidden || reduceMotion()) return Promise.resolve();
-  placeSidebar(0.02);
-  sendLayout();
-  return new Promise((r) => { document.addEventListener('visibilitychange', r, { once: true }); setTimeout(r, 150); });
-}
-function moveSidebar(to, done) {
-  cancelAnimationFrame(side.raf);
-  clearTimeout(side.guard);
-  side.target = to;
-  const from = side.p;
-  if (from === to || reduceMotion() || document.hidden) { placeSidebar(to); side.busy = false; sendLayout(); done(); return; }
-  side.busy = true;
-  const end = () => { clearTimeout(side.guard); cancelAnimationFrame(side.raf); side.busy = false; done(); };
-  clearTimeout(side.guard);
-  side.guard = setTimeout(() => { placeSidebar(to); sendLayout(); end(); }, 900); // if no frames come
-  const t0 = performance.now();
-  const step = (now) => {
-    const sec = Math.max(0, now - t0) / 1000;
-    const k = sec >= 0.36 ? 1 : springAt(sec, 0) / springAt(0.36, 0);
-    placeSidebar(from + (to - from) * k);
-    sendLayout();
-    if (k < 1) side.raf = requestAnimationFrame(step);
-    else end();
-  };
-  side.raf = requestAnimationFrame(step);
-}
-function undock() {
-  if (document.body.classList.contains('undocked')) return;
-  document.body.classList.add('undocked');
-  side.dx = 0;
-  side.dy = 0;
-  $('#content').style.transform = '';
-  measure(); // the page's full size, with the sidebar away
-}
-function dock() { document.body.classList.remove('undocked'); placeSidebar(1); reportLayout(); }
-function syncSidebar(visible) {
-  if (side.docked === visible) return;
-  const first = side.docked === null;
-  side.docked = visible;
-  closeEdge({ stay: true });
-  if (visible) { if (first) { side.p = 1; dock(); } else wake().then(() => { if (side.docked) moveSidebar(1, dock); }); return; }
-  undock();
-  placeSidebar(first ? 0 : side.p);
-  if (first) reportLayout(); else moveSidebar(0, reportLayout);
-}
-
-// With the sidebar hidden, touching the window's left edge brings it out; leaving puts it away.
-let edgeTimer = null;
-function openEdge() {
-  if (side.docked || side.edge) return;
-  side.edge = true;
-  dispatch('edge-open', { open: true });
-  wake().then(() => { if (side.edge) moveSidebar(1, () => {}); });
-  watchEdge();
-}
-function closeEdge({ stay = false } = {}) {
-  clearTimeout(edgeTimer);
-  if (!side.edge) return;
-  side.edge = false;
-  dispatch('edge-open', { open: false });
-  if (!stay) moveSidebar(0, reportLayout);
-}
-async function watchEdge() {
-  clearTimeout(edgeTimer);
-  if (!side.edge) return;
-  const inside = editing || dragging || sw || await drift.cursorInSidebar(sideWidth() + 6);
-  if (!side.edge) return;
-  if (inside) edgeTimer = setTimeout(watchEdge, 400); else closeEdge();
-}
-drift.onEdge(openEdge); // over a page
-$('#edge').addEventListener('mouseenter', () => { clearTimeout(edgeTimer); edgeTimer = setTimeout(openEdge, 70); });
-$('#edge').addEventListener('mouseleave', () => { if (!side.edge) clearTimeout(edgeTimer); });
-$('#sidebar').addEventListener('mouseleave', () => { if (side.edge) { clearTimeout(edgeTimer); edgeTimer = setTimeout(watchEdge, 180); } });
-
-new ResizeObserver(() => reportLayout()).observe($('#content'));
-window.addEventListener('resize', () => { if (side.busy) { cancelAnimationFrame(side.raf); clearTimeout(side.guard); side.busy = false; placeSidebar(side.target); if (side.docked) dock(); } reportLayout(); });
 
 // Updates carry only what changed; the rest is kept from before.
 const known = new Map(); // space id -> space
@@ -608,6 +561,8 @@ drift.onState((m) => {
   const rest = m.rest || {};
   if (!state && !m.rest) return;
   state = { ...state, ...rest };
+  if ((state.turn || 0) >= turn) { turn = state.turn || 0; hoped = null; }
+  if (hoped && state.order.includes(hoped)) state.activeSpaceId = hoped; // this was sent before the swipe was known
   if (m.favorites) state.favorites = m.favorites;
   for (const id of [...known.keys()]) if (!state.order.includes(id)) known.delete(id);
   state.spaces = state.order.map(id => known.get(id)).filter(Boolean);
@@ -636,18 +591,6 @@ $('#media').addEventListener('click', (e) => {
   dispatch('command', { id: b.dataset.media === 'mute' ? `toggle-mute:${id}` : `media-${b.dataset.media}:${id}` });
 });
 
-// ------------------------------------------------------------------ toasts
-let toastTimer = null;
-drift.onToast(({ text, action }) => {
-  const t = $('#toast');
-  t.textContent = text;
-  t.classList.add('show');
-  t.classList.toggle('clickable', !!action);
-  t.onclick = action ? () => { drift.dispatch(action); t.classList.remove('show'); } : null;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2200);
-});
-
 // ------------------------------------------------------------------ clicks
 const dispatch = (type, extra = {}) => drift.dispatch({ type, ...extra });
 
@@ -666,66 +609,11 @@ $('#urlbar').onclick = () => {
   dispatch('open-palette', it ? { mode: 'edit', text: it.url } : { mode: 'new' });
 };
 $('#newtab').onclick = () => dispatch('open-palette', { mode: 'new' });
-$('#content').onclick = () => { if (!activeSpace().activeTabId) dispatch('open-palette', { mode: 'new' }); };
 $('#btn-clear').onclick = () => dispatch('command', { id: 'clear-today' });
 $('#btn-archive').onclick = () => dispatch('command', { id: 'show-archive' });
 $('#btn-newspace').onclick = () => dispatch('new-space');
 $('#btn-downloads').onclick = () => dispatch('command', { id: 'show-downloads' });
 
-// Two-finger swipe left/right: the spaces follow your fingers, the next one already beside the
-// current one and its colours blending in. Let go early and it springs back; at the first and
-// last space it only gives a little. swipe.js works out what the fingers are doing.
-const swipe = new SwipeTracker();
-let sw = false; // fingers (or their momentum) are moving the spaces
-let swipeTimer = 0;
-let caught = 0; // how far off its place the space still was when new fingers caught it mid-slide
-const rubber = (x) => Math.sign(x) * 46 * (1 - Math.exp(-Math.abs(x) / 140));
-const swipeWorld = () => {
-  const ids = state.spaces.map(x => x.id);
-  const i = ids.indexOf(activeSpace().id);
-  return { ids, i, width: pageW(), can: (dir) => i + dir >= 0 && i + dir < ids.length };
-};
-function goBySwipe(dir, speed, w) {
-  swipeDir = dir;
-  swipeSpeed = speed;
-  dispatch('switch-space', { id: w.ids[w.i + dir] });
-}
-function swipeEnded() {
-  if (!sw) return;
-  sw = false;
-  const w = swipeWorld();
-  const a = swipe.end(w);
-  if (a && a.commit) goBySwipe(a.dir, a.speed, w); else if (a && a.cancel) springBack();
-}
-function follow(a, w) {
-  sw = true;
-  if (a.begin) caught = stopSlide();
-  if (a.commit) goBySwipe(a.dir, a.speed, w);
-  else if (a.move) dragSpaces((w.can(Math.sign(a.x)) ? -a.x : rubber(-a.x)) + caught * Math.max(0, 1 - Math.abs(a.x) / 80));
-}
-const canSwipe = () => state && !editing && !dragging && state.spaces.length > 1;
-// macOS says exactly when fingers touch the trackpad, move and lift (native/window.mm), so a
-// swipe can't be mistaken for leftover momentum, and letting go is noticed at once.
-drift.onSwipe(({ phase, dx, t }) => {
-  if (!canSwipe()) return;
-  clearTimeout(swipeTimer);
-  if (phase === 'began') { swipe.reset(); return; }
-  const w = swipeWorld();
-  if (phase === 'moved') { const a = swipe.feed(-dx, 0, t * 1000, w); if (a) follow(a, w); } else swipeEnded();
-});
-// A mouse with a sideways wheel has no fingers to report. Its movement is read from the scrolling.
-$('#app').addEventListener('wheel', (e) => {
-  if (!canSwipe()) return;
-  const w = swipeWorld();
-  const a = swipe.feed(e.deltaX, e.deltaY, e.timeStamp, w);
-  clearTimeout(swipeTimer);
-  // Nothing for a moment means it's over. One more turn of the queue first, in case this page was
-  // busy and more movement is already waiting.
-  swipeTimer = setTimeout(() => { swipeTimer = setTimeout(swipeEnded, 0); }, 110);
-  if (!a) return; // scrolling up or down: leave it alone
-  e.preventDefault();
-  follow(a, w);
-}, { passive: false });
 $('#traffic').onclick = (e) => { const b = e.target.closest('[data-win]'); if (b) dispatch('window', { op: b.dataset.win }); };
 
 $('#spaces').addEventListener('click', (e) => {
@@ -742,7 +630,7 @@ $('#space-header').addEventListener('dblclick', (e) => {
 });
 $('#space-header').addEventListener('contextmenu', (e) => { e.preventDefault(); drift.contextMenu({ kind: 'space', id: activeSpace().id }); });
 
-const scroll = $('#scroll');
+const scroll = pager; // favorites and tabs
 scroll.addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]');
   const row = e.target.closest('[data-id]');
@@ -804,7 +692,10 @@ function startEdit({ kind, id }) {
     current = it.type === 'folder' ? it.title : titleOf(it);
   }
   if (!host || editing) return;
+  land();
+  x = 0; dropGhost(); place();
   editing = true;
+  dispatch('ui-editing', { on: true });
   const input = document.createElement('input');
   input.className = 'inline-input';
   input.value = current;
@@ -819,6 +710,7 @@ function startEdit({ kind, id }) {
     if (done) return;
     done = true;
     editing = false;
+    dispatch('ui-editing', { on: false });
     const v = input.value.trim();
     host.innerHTML = prev;
     if (commit && v !== current) dispatch('rename', { kind, id, title: v });
@@ -952,36 +844,22 @@ document.addEventListener('drop', (e) => {
 $('#resizer').addEventListener('pointerdown', (e) => {
   const el = e.currentTarget;
   el.setPointerCapture(e.pointerId);
-  const startX = e.clientX;
-  const startW = state ? state.settings.sidebarWidth : 260;
+  const startX = e.screenX;
+  const startW = document.documentElement.clientWidth;
   let w = startW;
-  // The page is moved, not resized, until you let go.
-  side.busy = true;
-  undock();
-  const place = () => {
-    document.documentElement.style.setProperty('--sidebar-w', w + 'px');
-    side.dx = Math.round(w);
-    side.dy = gapPx;
-    side.radius = 10;
-    $('#content').style.transform = `translate(${side.dx}px, ${side.dy}px)`;
-    $('#content').style.setProperty('--pane-r', '10px');
-    sendLayout();
-  };
-  place();
   let frame = 0;
   const move = (ev) => {
-    w = Math.max(200, Math.min(440, startW + ev.clientX - startX));
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); });
+    w = Math.max(200, Math.min(440, startW + ev.screenX - startX));
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; dispatch('sidebar-width', { width: w, live: true }); });
   };
   const up = () => {
     el.removeEventListener('pointermove', move);
     el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
     cancelAnimationFrame(frame);
-    side.busy = false;
-    if (state) state.settings.sidebarWidth = w;
-    dock();
     dispatch('sidebar-width', { width: w });
   };
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
 });

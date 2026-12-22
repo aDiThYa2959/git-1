@@ -20,7 +20,7 @@ const state = {
   activeSpaceId: 's1',
   favorites: [tab('https://github.com/', 'GitHub', { spaceId: 's1' }), tab('https://www.wikipedia.org/', 'Wikipedia'), tab('https://www.mozilla.org/', 'Mozilla'), tab('https://stackoverflow.com/', 'Stack Overflow')],
   archive: [], movedIn: 1,
-  settings: { adblock: true, sidebarVisible: true, sidebarWidth: 260, searchEngine: 'google', windowBounds: { x: 0, y: 25, width: 1024, height: 700 } },
+  settings: { adblock: true, sidebarVisible: true, sidebarFloats: true, sidebarWidth: 260, searchEngine: 'google', windowBounds: { x: 0, y: 25, width: 1024, height: 700 } },
 };
 state.spaces[0].activeTabId = state.spaces[0].today[0].id;
 state.spaces[1].activeTabId = state.spaces[1].today[0].id;

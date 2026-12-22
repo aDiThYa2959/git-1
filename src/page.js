@@ -58,12 +58,14 @@
     const make = (proto, values) => Object.create(proto, Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value, enumerable: true }])));
 
     const aborted = (signal) => signal.reason || new DOMException('The request was cancelled.', 'AbortError');
+    // `fallback`: Chromium's own way, for a phone or a USB key.
     const run = (op, req, signal, fallback) => new Promise((resolve, reject) => {
       if (signal && signal.aborted) { reject(aborted(signal)); return; }
       const id = Math.random().toString(36).slice(2);
       const stop = () => { ask('cancel', { id }); reject(aborted(signal)); };
       if (signal) signal.addEventListener('abort', stop, { once: true });
       ask(op, { ...req, requestId: id }).then((r) => {
+        if (r && r.wait) return; // until the site gives up
         if (signal) signal.removeEventListener('abort', stop);
         if (r && r.ok) resolve(r.ok);
         else if (r && r.native) resolve(null);
@@ -110,17 +112,9 @@
       const native = () => nativeGet.apply(this, arguments);
       if (!p) return native();
       if (options.mediation === 'silent') return Promise.resolve(null);
-      if (options.mediation === 'conditional') {
-        // "Offer passkeys in the name field": Drift has no such list, so this waits quietly until
-        // the site gives up and shows its own button.
-        return new Promise((_ok, no) => {
-          const s = options.signal;
-          if (s) { if (s.aborted) no(aborted(s)); else s.addEventListener('abort', () => no(aborted(s)), { once: true }); }
-        });
-      }
       let req;
       try { req = { rpId: p.rpId, challenge: enc(p.challenge), allow: list(p.allowCredentials), userVerification: p.userVerification }; } catch { return native(); }
-      return run('get', req, options.signal, native).then((r) => {
+      return run(options.mediation === 'conditional' ? 'offer' : 'get', req, options.signal, native).then((r) => {
         if (!r || !r.signature || r instanceof PKC) return r;
         const response = make(window.AuthenticatorAssertionResponse.prototype, {
           clientDataJSON: dec(r.clientDataJSON), authenticatorData: dec(r.authenticatorData), signature: dec(r.signature), userHandle: dec(r.userHandle),
@@ -133,7 +127,8 @@
     put(CC, 'get', get);
     const canVerify = () => ask('available', {}).then(r => !!(r && r.ok), () => false);
     put(PKC, 'isUserVerifyingPlatformAuthenticatorAvailable', function isUserVerifyingPlatformAuthenticatorAvailable() { return canVerify(); });
-    put(PKC, 'isConditionalMediationAvailable', function isConditionalMediationAvailable() { return Promise.resolve(false); });
+    // Signing in from the name field: only where Drift has a passkey to offer.
+    put(PKC, 'isConditionalMediationAvailable', function isConditionalMediationAvailable() { return ask('known', {}).then(r => !!(r && r.ok), () => false); });
     const nativeCaps = PKC.getClientCapabilities;
     if (nativeCaps) {
       put(PKC, 'getClientCapabilities', async function getClientCapabilities() {

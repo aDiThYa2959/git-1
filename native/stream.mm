@@ -60,6 +60,8 @@ static WKWebsiteDataStore *StoreFor(NSString *name) {
   c.preferences.elementFullscreenEnabled = YES;
   WKContentWorld *own = [WKContentWorld worldWithName:@"drift"];
   [c.userContentController addUserScript:[[WKUserScript alloc] initWithSource:kWatch injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO inContentWorld:own]];
+  // Passkeys here take a permission only Apple gives out, so sites aren't told of them and offer another way.
+  [c.userContentController addUserScript:[[WKUserScript alloc] initWithSource:@"delete window.PublicKeyCredential" injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
   [c.userContentController addScriptMessageHandler:self contentWorld:own name:@"drift"];
   WKWebView *w = self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) configuration:c];
   w.navigationDelegate = self;

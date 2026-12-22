@@ -8,7 +8,7 @@ const base = () => ({
     { id: 's1', name: 'Personal', icon: '🏠', color: '#8a7be0', profile: 'Default', pinned: [tab('p1', 'https://mail.example.com/', { homeUrl: 'https://mail.example.com/' })], today: [tab('t1', 'https://one.example.com/'), tab('t2', 'https://two.example.com/')], activeTabId: 't1' },
     { id: 's2', name: 'Work', icon: '💼', color: '#e07b8a', profile: 'Work', pinned: [], today: [tab('w1', 'https://work.example.com/')], activeTabId: 'w1' },
   ],
-  activeSpaceId: 's1', favorites: [tab('f1', 'https://fav.example.com/')], archive: [], settings: { adblock: true }, movedIn: 1,
+  activeSpaceId: 's1', favorites: [tab('f1', 'https://fav.example.com/')], archive: [], settings: { adblock: true, sidebarVisible: true, sidebarFloats: true }, movedIn: 1,
 });
 const tests = {
   async 'opens the last tab of the space'(D) {
@@ -18,7 +18,7 @@ const tests = {
     const w = [...D.windows.values()][0];
     ok(w.visible && w.order.length === 1, 'the window is up with one page');
     const p = D.views.get(w.order[0]);
-    ok(p.frame.join() === '260,8,1092,844' && p.radius === 10, 'page is beside the sidebar: ' + p.frame + ' r' + p.radius);
+    ok(p.frame.join() === '260,0,1100,860' && !p.radius, 'page is beside the sidebar and reaches the window’s edges: ' + p.frame + ' r' + p.radius);
     ok(D.t.store().find('t1').item.title === 'Title of one.example.com', 'title arrived');
   },
   async 'tabs, spaces and profiles'(D) {
@@ -209,6 +209,18 @@ const tests = {
     ok(got.ok && got.ok.id === made.ok.id && got.ok.signature, 'signs in');
     const bad = await say('get', { rpId: 'example.com', challenge: 'BBBB', allow: [] }, 'https://evil.test');
     ok(bad.error === 'SecurityError', 'another site can’t use it');
+    // A sign-in window of its own isn't one of Drift's tabs.
+    const pop = D.newTab('https://login.example.com/', 1, 1); pop.url = 'https://login.example.com/'; pop.popup = true;
+    const ask = (op, req, origin = 'https://login.example.com') => { const id = op + Math.random(); D.engineEvent('pageMessage', { tab: pop.id, kind: 'drift-passkey', json: JSON.stringify({ id, op, req }), frame: 'F', main: true, origin }); return D.wait(() => (pop.answers || []).find(a => a.data.id === id)).then(a => a.data.value); };
+    ok((await ask('get', { rpId: 'example.com', challenge: 'BBBB', allow: [] })).ok, 'works in a sign-in window too');
+    ok((await ask('known', {})).ok === true, 'which hears that there is one to offer');
+    const soon = ask('offer', { requestId: 'q', rpId: 'example.com', challenge: 'BBBB', allow: [] });
+    await D.wait(() => D.toasts.some(t => /Sign in to example.com as me/.test(t)));
+    D.tell('win', { win: [...D.windows.values()][0].id, name: 'notice' });
+    ok((await soon).ok, 'and signs in from the offer');
+    ok((await ask('offer', { rpId: 'other.test', challenge: 'BBBB', allow: [] }, 'https://other.test')).wait, 'a site without one just waits');
+    D.dialogs.push('Use a Phone');
+    ok((await ask('get', { rpId: 'login.example.com', challenge: 'BBBB', allow: [] })).native, 'one on a phone goes to Chromium');
   },
   async 'downloads'(D) {
     ok(D.downloadSettings && D.downloadSettings.askWhereToSave === true, 'the engine is told to ask');
@@ -229,16 +241,72 @@ const tests = {
     await D.wait(() => D.notify);
     ok(c.result === 'allow' && c.remember && D.asked[0].message === 'one.example.com wants to use your camera and microphone', D.asked[0].message);
   },
-  async 'window and shortcuts'(D) {
+  async 'the sidebar floats over the page'(D) {
+    const w = [...D.windows.values()][0];
+    const page = () => D.views.get(D.t.views.get('t1').webContents.view).frame.join();
+    ok(w.side.at === 'docked' && !w.edge, 'docked, as it was left');
+    D.t.runCommand('toggle-sidebar');
+    ok(page() === '0,0,1360,860' && w.side.at === 'away' && w.side.pages === 260 && w.side.animate && w.edge, 'away: the page fills the window: ' + page() + JSON.stringify(w.side));
+    const states = () => D.views.get(w.ui).sent.filter(m => m.channel === 'state').length;
+    await D.settle();
+    const n = states();
+    D.t.store().find('t1').item.customTitle = 'Renamed';
+    D.t.changed();
+    await D.settle();
+    ok(states() === n, 'nothing is drawn while nobody can see it');
+    D.cursor = { x: w.x + 1, y: 300 };
+    D.tell('win', { win: w.id, name: 'edge', inside: true });
+    ok(states() === n + 1, 'it catches up as soon as the pointer is at the edge');
+    await D.wait(() => w.side.at === 'floating');
+    ok(page() === '0,0,1360,860', 'and comes out over the page, which stays as it is');
+    D.tell('win', { win: w.id, name: 'side', inside: true });
+    D.tell('win', { win: w.id, name: 'side', inside: false });
+    await D.settle(300);
+    ok(w.side.at === 'floating', 'it stays while the pointer is still on it');
+    D.cursor = { x: 900, y: 300 }; D.busyMouse = true;
+    D.tell('win', { win: w.id, name: 'side', inside: false });
+    await D.settle(300);
+    ok(w.side.at === 'floating', 'or a menu of its own is open');
+    D.busyMouse = false;
+    await D.wait(() => w.side.at === 'away');
+    D.tell('win', { win: w.id, name: 'edge', inside: true });
+    D.tell('win', { win: w.id, name: 'edge', inside: false });
+    await D.settle(120);
+    ok(w.side.at === 'away', 'passing by the edge does nothing');
+    D.tell('win', { win: w.id, name: 'edge', inside: true });
+    await D.wait(() => w.side.at === 'floating');
+    D.t.runCommand('toggle-sidebar');
+    ok(w.side.at === 'docked' && w.side.pages === -260 && page() === '260,0,1360,860', 'kept open: the page moves aside: ' + page());
+    await D.wait(() => page() === '260,0,1100,860'); // and only then gets its new size
+    D.act({ type: 'sidebar-width', width: 300, live: true });
+    ok(page() === '300,0,1360,860' && w.side.width === 300, 'its edge can be dragged');
+    D.act({ type: 'sidebar-width', width: 310 });
+    ok(page() === '310,0,1050,860', 'and let go');
+    D.act({ type: 'split-with', id: 't2' });
+    await D.wait(() => D.t.attached.has('t2'));
+    ok(D.views.get(D.t.views.get('t2').webContents.view).frame.join() === '835,0,525,860' && page() === '310,0,524,860', 'two pages, a hairline between');
+  },
+  async 'a space with nothing open'(D) {
     const w = [...D.windows.values()][0];
     D.t.runCommand('toggle-sidebar');
-    await D.wait(() => D.views.get(w.order[0]).frame.join() === '0,0,1360,860');
-    ok(D.views.get(w.order[0]).radius === 0 && w.edge && !w.buttons, 'the page fills the window, buttons hidden, edge watched');
-    D.tell('win', { win: w.id, name: 'edge', inside: true });
-    await D.wait(() => D.views.get(w.ui).sent.some(m => m.channel === 'edge'));
-    D.t.runCommand('toggle-sidebar');
-    await D.settle();
-    ok(!w.edge && w.buttons, 'and back');
+    ok(w.side.at === 'away' && !w.empty.on, 'away over a page');
+    D.t.store().state.spaces[1].activeTabId = null;
+    D.act({ type: 'switch-space', id: 's2' });
+    await D.wait(() => w.empty.on && w.side.at === 'floating');
+    ok(/Nothing open/.test(w.empty.title) && w.empty.width === 1360, 'the sidebar stays out, with a word in the page’s place');
+    D.tell('win', { win: w.id, name: 'empty' });
+    ok(D.views.get(D.t.palette().view).sent.some(m => m.channel === 'palette:open'), 'a click there opens the command bar');
+    ok(D.views.get(D.t.palette().view).level > D.views.get(w.order[0]).level || w.order.length === 1, 'on top of everything');
+    D.t.hidePalette();
+    D.act({ type: 'select', id: 'w1' });
+    await D.wait(() => w.side.at === 'away' && !w.empty.on);
+  },
+  async 'moving from a version with a docked sidebar'(D) {
+    const w = [...D.windows.values()][0];
+    ok(D.t.store().state.settings.sidebarFloats && !(w.side && w.side.at === 'docked'), 'it floats now');
+    await D.wait(() => D.toasts.some(t => /left edge/.test(t)) && w.side.at === 'floating');
+  },
+  async 'window and shortcuts'(D) {
     const cmd = 1 << 20;
     ok(D.ask('reservedKey', { event: { key: 't', unshiftedKey: 't', modifiers: cmd } }) === true, '⌘T is Drift’s');
     ok(D.ask('reservedKey', { event: { key: 'f', unshiftedKey: 'f', modifiers: cmd } }) === false, '⌘F is offered to the page first');
@@ -294,6 +362,7 @@ const separate = {
     return D;
   },
 };
+tests['moving from a version with a docked sidebar'].state = () => { const s = base(); delete s.settings.sidebarFloats; return s; };
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(separate)) {
   if (only && !name.includes(only)) continue;
@@ -305,7 +374,7 @@ for (const [name, fn] of Object.entries(separate)) {
 }
 for (const [name, fn] of Object.entries(tests)) {
   if (only && !name.includes(only)) continue;
-  const D = startDrift({ state: base() });
+  const D = startDrift({ state: (fn.state || base)() });
   const before = failed;
   try { await D.wait(() => D.t.viewsEnabled(), 6000); await D.wait(() => D.t.attached.has('t1') && !D.tabs.get(D.t.views.get('t1').webContents.tab).loading); await fn(D); } catch (e) { failed++; console.log('  ✗ ' + e.message); }
   const errors = D.errors.filter(e => !/offline/.test(e));

@@ -1,6 +1,6 @@
 {
   "name": "drift",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Drift: a small, Arc-style browser for Mac on the full Chromium engine.",
   "scripts": { "build": "node build.mjs", "test": "node test/url.mjs && node test/logic.mjs" },

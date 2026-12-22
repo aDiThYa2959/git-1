@@ -341,7 +341,26 @@ at('mediaAccess', (c, e) => hooks.mediaAccess(c, e.access || {}));
 at('activation', (c, e) => { if (hooks.activate) hooks.activate(c, e.reason); });
 at('contextMenuCommand', (c, e) => hooks.menuPicked(c, e.item, e.text || ''));
 at('unresponsive', (c) => c.emit('unresponsive'));
-at('pageMessage', (c, e) => {
+// A page in a window of its own (a sign-in pop-up) isn't one of Drift's tabs, but it may ask for a
+// passkey like any other. This is just enough of a page to answer it.
+class Popup {
+  constructor(tab) { this.tab = tab; this.id = `popup-${tab}`; this.popup = true; }
+  info() { return (this.tab && call('tab', { tab: this.tab, op: 'info' })) || null; }
+  isDestroyed() { return !this.info(); }
+  getURL() { return (this.info() || {}).url || ''; }
+  get isPrivate() { const s = sessionOf((this.info() || {}).profile); return !s || s.isPrivate; }
+  callFrame(frame, kind, data) { call('tab', { tab: this.tab, op: 'callFrame', frame, kind, json: JSON.stringify(data === undefined ? null : data) }); }
+}
+const popups = new Map();
+on('engine.pageMessage', (e) => {
+  let c = byTab.get(e.tab);
+  if (!c) {
+    if (e.kind !== 'drift-passkey') return;
+    if (!popups.has(e.tab)) popups.set(e.tab, new Popup(e.tab));
+    c = popups.get(e.tab);
+    for (const [tab, p] of popups) if (p !== c && p.isDestroyed()) popups.delete(tab);
+  }
+  if (c.gone) return;
   let data = null;
   try { data = JSON.parse(e.json || 'null'); } catch { return; }
   hooks.message(c, e.kind, data, { origin: e.origin || '', frame: e.frame, main: !!e.main });

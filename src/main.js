@@ -150,23 +150,18 @@ function changed({ persist = true, quiet = false } = {}) {
 }
 
 // The sidebar gets only what's different from last time: the favorites, a space, or the small
-// "everything else" part. Site icons are sent once each. While the window can't be seen,
-// nothing is sent at all; it catches up when it's visible again.
+// "everything else" part. Site icons are sent once each. While nobody can see it (it's put away, or
+// the window is covered) nothing is sent at all; it catches up just before it comes into sight.
 let uiVisible = true;
 let pushWaiting = false;
-let sentShape = '';
+let uiTurn = 0; // the last swipe between spaces that has arrived here
 const sent = { parts: new Map(), icons: new Set() };
 function forgetSent() { sent.parts.clear(); sent.icons.clear(); }
 
-function pushState() {
+function pushState({ anyway = false } = {}) {
   if (!win || win.isDestroyed()) return;
   const st = S();
-  // Nobody can see the sidebar: updates wait. The exception is what decides where pages go,
-  // because a page that fills the window hides the sidebar, not itself.
-  const sp0 = space();
-  const shape = JSON.stringify([st.settings.sidebarVisible, st.settings.sidebarWidth, sp0.id, sp0.activeTabId, sp0.split || null, win.isFullScreen()]);
-  if (!uiVisible && shape === sentShape) { pushWaiting = true; return; }
-  sentShape = shape;
+  if (!anyway && (!uiVisible || side.at === 'away')) { pushWaiting = true; return; }
   pushWaiting = false;
   const icons = {};
   const noteIcons = (list) => {
@@ -193,12 +188,14 @@ function pushState() {
   any = part('rest', {
     order: st.spaces.map(sp => sp.id),
     activeSpaceId: st.activeSpaceId,
+    turn: uiTurn,
     settings,
     archiveCount: st.archive.length,
     live,
     loaded: [...views.keys()],
     fullscreen: !!fullscreenId,
     windowFullscreen: win.isFullScreen(),
+    windowWidth: win.getContentSize()[0],
     lowPower: lowPower(),
     downloads: downloads.summary(),
     media: mediaSummary(),
@@ -209,13 +206,14 @@ function pushState() {
 
 const lowPower = () => !!(S().settings.batterySaver && onBattery);
 
-let edgeOpen = false; // the hidden sidebar is showing because the pointer is at the left edge
 let vibrancyOn = null;
 function syncWindowChrome() {
   if (!win || win.isDestroyed() || !isMac) return;
-  win.setWindowButtonVisibility((S().settings.sidebarVisible || edgeOpen) && !fullscreenId);
-  // On battery, drop the translucent sidebar: one less layer for the GPU to blend.
-  const want = !lowPower();
+  // Only a sidebar without Arc colours of its own is see-through, and not on battery: that's one
+  // less layer for the GPU to blend.
+  const sp = space();
+  const own = !sp.private && sp.theme && Array.isArray(sp.theme.base) && sp.theme.base.length;
+  const want = !lowPower() && !own;
   if (want !== vibrancyOn) {
     vibrancyOn = want;
     win.setVibrancy(want ? 'sidebar' : null);
@@ -223,8 +221,11 @@ function syncWindowChrome() {
   }
 }
 
+let noticeAction = null;
 function toast(text, action) {
-  if (win && !win.isDestroyed()) win.webContents.send('toast', { text, action });
+  if (!win || win.isDestroyed()) return;
+  noticeAction = action || null;
+  win.notice(text, !!action);
 }
 
 // ---------------------------------------------------------------------------
@@ -244,9 +245,124 @@ function fullRect() {
   return { x: 0, y: 0, width, height };
 }
 
+// ---------------------------------------------------------------------------
+// The sidebar lies over the page: it comes out when the pointer touches the window's left edge and
+// goes when the pointer leaves it. ⌘S or its own button keeps it out, and then the page starts beside
+// it. The page itself always reaches the window's edges, without a frame of any kind.
+const side = {
+  at: 'away', // 'away' | 'floating' | 'docked'
+  width: 260,
+  peek: false, // the pointer brought it out
+  over: false, // the pointer is on it
+  editing: false, // a name is being typed in it
+  dragged: 0, // its width while its edge is being dragged
+  full: false, // a video fills the screen
+  settling: false, // it's moving a page aside, which keeps its size until that's done
+};
+let edgeTimer = null;
+let leaveTimer = null;
+let settleTimer = null;
+const docked = () => S().settings.sidebarVisible !== false;
+const PEEK_GAP = 5; // see kGap in native/window.mm
+
+function sideWanted() {
+  if (fullscreenId) return 'away';
+  if (docked()) return 'docked';
+  if (side.peek || !visibleTabIds().length) return 'floating';
+  // The first page of an empty space opened while the pointer was on the sidebar.
+  if (side.at === 'floating' && !side.leaving && pointerOnSidebar()) { side.peek = true; leaveSoon(1200); return 'floating'; }
+  return 'away';
+}
+function syncSide() {
+  const to = sideWanted();
+  const was = side.at;
+  const width = side.dragged || clamp(Number(S().settings.sidebarWidth) || 260, 200, 440);
+  if (to === was && width === side.width) return;
+  const from = was === 'docked' ? side.width : 0;
+  const x = to === 'docked' ? width : 0;
+  const animate = to !== was && viewsEnabled && !fullscreenId && !side.full;
+  side.full = !!fullscreenId;
+  side.at = to;
+  side.width = width;
+  if (pushWaiting && to !== 'away') pushState();
+  if (to !== was) {
+    clearTimeout(settleTimer);
+    side.settling = animate && x > from;
+    if (side.settling) settleTimer = setTimeout(() => { side.settling = false; layoutViews(); }, 340);
+  }
+  win.side(to, width, { animate, pages: from - x });
+}
+// Where pages go: the window, less a docked sidebar. Two pages side by side share it, with a thin line between.
+function computePanes() {
+  const { width, height } = fullRect();
+  const x = side.at === 'docked' ? side.width : 0;
+  const w = side.settling || side.dragged ? width : Math.max(1, width - x);
+  if (!space().split) return [{ x, y: 0, width: w, height }];
+  const left = Math.floor((w - 1) / 2);
+  return [{ x, y: 0, width: left, height }, { x: x + left + 1, y: 0, width: w - left - 1, height }];
+}
+
+function openSidebar(ms = 400) {
+  if (side.peek || docked() || fullscreenId || !win || win.isDestroyed()) return;
+  side.peek = true;
+  layoutViews();
+  leaveSoon(ms);
+}
+function leaveSoon(ms = 220) {
+  clearTimeout(leaveTimer);
+  if (side.peek) leaveTimer = setTimeout(leaveSidebar, ms);
+}
+function leaveSidebar() {
+  if (!side.peek || !win || win.isDestroyed()) return;
+  if (side.editing || win.isBusy() || pointerOnSidebar()) return leaveSoon(side.over ? 1200 : 300);
+  side.peek = false;
+  side.leaving = true;
+  layoutViews();
+  side.leaving = false;
+}
+let pretendInside = false; // for the tests, which have no pointer
+function pointerOnSidebar() {
+  if (pretendInside) return true;
+  const c = screen.getCursorScreenPoint();
+  const b = win.getContentBounds();
+  return c.x >= b.x - 2 && c.x <= b.x + side.width + 2 * PEEK_GAP && c.y >= b.y - 2 && c.y <= b.y + b.height + 2;
+}
+
+// macOS says when the pointer gets to the window's left edge; nothing is watched while the sidebar is docked.
+let edgeWatched = false;
+function watchLeftEdge() {
+  const want = !docked() && !fullscreenId;
+  if (want === edgeWatched) return;
+  edgeWatched = want;
+  win.watchEdge(want ? (inside) => {
+    clearTimeout(edgeTimer); // just passing by doesn't count
+    if (!inside || !edgeWatched || side.peek) return;
+    if (pushWaiting) pushState({ anyway: true });
+    edgeTimer = setTimeout(openSidebar, 40);
+  } : null);
+}
+
+// What shows through while a page is on its way, and in its place when nothing's open.
+let look = null; // the space's colours, from the sidebar
+let emptySent = '';
+function syncEmpty() {
+  const on = !visibleTabIds().length && !fullscreenId;
+  const l = look || (nativeTheme.shouldUseDarkColors ? { color: '#1b1a20', ink: '#f2f0f7', mark: '#8a7be0' } : { color: '#ebe8f2', ink: '#1d1b24', mark: '#8a7be0' });
+  const o = { on, color: l.color, ink: l.ink, mark: l.mark, title: 'Nothing open in this space', sub: '⌘T to search or open a site', ...paneRects[0] };
+  const key = JSON.stringify(on ? o : l.color);
+  if (key === emptySent) return;
+  emptySent = key;
+  win.empty(o);
+}
+
 let viewsEnabled = false; // held back briefly at launch so the ad blocker is ready first
 function layoutViews() {
-  if (!win || win.isDestroyed() || !viewsEnabled) return;
+  if (!win || win.isDestroyed()) return;
+  syncSide();
+  paneRects = computePanes();
+  syncEmpty();
+  watchLeftEdge();
+  if (!viewsEnabled) return;
   const ids = fullscreenId && views.has(fullscreenId) ? [fullscreenId] : visibleTabIds();
   const wanted = new Set(ids);
   for (const id of [...attached]) {
@@ -264,9 +380,8 @@ function layoutViews() {
     if (!rect || rect.width < 2 || rect.height < 2) return;
     const v = ensureView(id);
     if (!v) return;
-    const radius = fullscreenId ? 0 : rect.radius;
-    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${radius}`;
-    if (placed.get(id) !== key) { v.setBounds(rect); v.setBorderRadius(radius); placed.set(id, key); }
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    if (placed.get(id) !== key) { v.setBounds(rect); placed.set(id, key); }
     if (!attached.has(id)) {
       win.contentView.addChildView(v);
       attached.add(id);
@@ -274,7 +389,6 @@ function layoutViews() {
       addedAny = true;
     }
   });
-  watchLeftEdge();
   if (preview) {
     if (preview.fromId !== activeId()) closePreview();
     else if (!fullscreenId) {
@@ -282,24 +396,7 @@ function layoutViews() {
       if (addedAny) { win.contentView.addChildView(preview.chrome); win.contentView.addChildView(preview.view); }
     }
   }
-  if (paletteMode) {
-    positionPalette();
-    if (addedAny) win.contentView.addChildView(palette); // keep the command bar on top
-  }
-}
-
-// With the sidebar hidden, a page covers the window's left edge. macOS says when the pointer gets
-// there; nothing is watched while the sidebar is showing.
-let edgeWatched = false;
-function watchLeftEdge() {
-  const want = S().settings.sidebarVisible === false && !fullscreenId;
-  if (want === edgeWatched) return;
-  edgeWatched = want;
-  let timer = null;
-  win.watchEdge(want ? (inside) => {
-    clearTimeout(timer); // just passing by doesn't count
-    if (inside) timer = setTimeout(() => { if (win && !win.isDestroyed() && edgeWatched) win.webContents.send('edge'); }, 70);
-  } : null);
+  if (paletteMode) positionPalette();
 }
 
 function ensureView(id) {
@@ -768,7 +865,7 @@ function stepSwitcher(dir) {
   switcher = { ids, i: dir > 0 ? 1 : ids.length - 1 };
   paletteMode = 'switcher';
   positionPalette();
-  win.contentView.addChildView(palette);
+  win.contentView.addChildView(palette, ON_TOP);
   palette.webContents.send('palette:open', {
     mode: 'switcher', i: switcher.i,
     items: ids.map(id => { const t = store.find(id).item; return { id, title: t.customTitle || t.title || prettyUrl(t.url), favicon: store.iconSrc(t.favicon) }; }),
@@ -799,9 +896,8 @@ function openPreview(url, fromId, existing = null) {
   win.contentView.addChildView(chrome);
   win.contentView.addChildView(view);
   view.setBorderRadius(12);
-  layoutPreview(28);
-  rise(view, 28);
-  if (paletteMode) win.contentView.addChildView(palette);
+  layoutPreview();
+  view.glide(0, 28);
   focusSoon(tab.id);
 }
 function previewRects() {
@@ -813,22 +909,11 @@ function previewRects() {
   const right = Math.max(52, side);
   return { area, page: { x: x + side, y: y + 18, width: Math.max(200, area.width - side - right), height: Math.max(200, area.height - 36) } };
 }
-function layoutPreview(dy = 0) {
+function layoutPreview() {
   if (!preview) return;
   const { area, page } = previewRects();
   preview.chrome.setBounds(area);
-  preview.view.setBounds({ ...page, y: page.y + dy });
-}
-// Moves the preview up into place. Only its position changes, so the page isn't laid out again.
-function rise(view, from, ms = 200) {
-  const t0 = Date.now();
-  const step = () => {
-    if (!preview || preview.view !== view) return;
-    const t = Math.min(1, (Date.now() - t0) / ms);
-    layoutPreview(Math.round(from * (1 - t) ** 3));
-    if (t < 1) setTimeout(step, 8);
-  };
-  step();
+  preview.view.setBounds(page);
 }
 function closePreview({ quick = false } = {}) {
   if (!preview) return;
@@ -1132,6 +1217,7 @@ function clearToday() {
 
 // ---------------------------------------------------------------------------
 // Command bar (⌘T) and find bar (⌘F) live in one transparent overlay view.
+const ON_TOP = 7; // over the pages and the sidebar
 function createPalette() {
   palette = new WebContentsView({ webPreferences: { preload: PRELOAD } });
   palette.setBackgroundColor('#00000000');
@@ -1159,7 +1245,7 @@ function showPalette(opts) {
   clearTimeout(paletteOff);
   paletteMode = opts.mode === 'find' ? 'find' : opts.mode === 'auth' ? 'auth' : 'palette';
   positionPalette();
-  win.contentView.addChildView(palette);
+  win.contentView.addChildView(palette, ON_TOP);
   palette.webContents.send('palette:open', {
     ...opts,
     engine: (ENGINES[S().settings.searchEngine] || ENGINES.google).name,
@@ -1242,7 +1328,7 @@ const COMMANDS = [
   { id: 'show-extensions', title: 'Show Extensions' },
   { id: 'load-extension', title: 'Load Unpacked Extension…' },
   { id: 'rename-space', title: 'Rename Space' },
-  { id: 'toggle-sidebar', title: 'Toggle Sidebar', key: 'S' },
+  { id: 'toggle-sidebar', title: 'Keep Sidebar Open On/Off', key: 'S' },
   { id: 'split', title: 'Split View', key: '\\' },
   { id: 'open-mini', title: 'New Small Window', key: '⌥N' },
   { id: 'paste-and-go', title: 'Open What’s on the Clipboard', key: '⌥V' },
@@ -1549,7 +1635,7 @@ function runCommand(id) {
       if (a) openTab(a.url);
       return;
     }
-    case 'toggle-sidebar': s.sidebarVisible = !s.sidebarVisible; return changed();
+    case 'toggle-sidebar': s.sidebarVisible = !docked(); side.peek = false; changed(); return layoutViews();
     case 'pin-tab': return it && togglePin(it.id);
     case 'favorite': return it && addFavorite(it.id);
     case 'copy-url': if (it) { clipboard.writeText(it.url); toast('Copied URL'); } return;
@@ -1711,7 +1797,7 @@ const SHORTCUTS = [
   ['open-location', 'Open Location…', 'CmdOrCtrl+L'],
   ['close-tab', 'Close Tab', 'CmdOrCtrl+W'],
   ['reopen-tab', 'Reopen Closed Tab', 'CmdOrCtrl+Shift+T'],
-  ['toggle-sidebar', 'Toggle Sidebar', 'CmdOrCtrl+S'],
+  ['toggle-sidebar', 'Keep Sidebar Open', 'CmdOrCtrl+S'],
   ['split', 'Split View', 'CmdOrCtrl+\\'],
   ['pin-tab', 'Pin / Unpin Tab', 'CmdOrCtrl+D'],
   ['copy-url', 'Copy URL', 'CmdOrCtrl+Shift+C'],
@@ -1791,7 +1877,7 @@ engine.answer('reservedKey', (q) => {
 let menuSignature = '';
 function maybeRebuildMenu() {
   if (!isMac) return;
-  const sig = S().spaces.map(s => s.id + s.name + s.icon).join('|') + S().activeSpaceId;
+  const sig = S().spaces.map(s => s.id + s.name + s.icon).join('|') + S().activeSpaceId + docked();
   if (sig !== menuSignature) { menuSignature = sig; buildMenu(); }
 }
 
@@ -1807,7 +1893,7 @@ function menuTemplate() {
   const item = (id) => {
     const s = SHORTCUTS.find(x => x[0] === id);
     placed.add(id);
-    return { label: s[1], accelerator: s[2], click: () => runCommand(id) };
+    return { label: s[1], accelerator: s[2], click: () => runCommand(id), ...(id === 'toggle-sidebar' ? { type: 'checkbox', checked: docked() } : {}) };
   };
   const hidden = EXTRA_KEYS.filter(([id]) => !id.startsWith('space-')).map(([id, accel]) => ({
     label: id, accelerator: accel, visible: false, acceleratorWorksWhenHidden: true, click: () => runCommand(id),
@@ -2690,10 +2776,10 @@ function pkPage(e) {
   const wc = e.sender;
   const f = e.senderFrame;
   if (!f || f.parent || wc.isDestroyed()) return null; // top-level pages only
+  if (wc.popup) return { wc, origin: f.origin, looking: true, isPrivate: wc.isPrivate, win: null }; // a sign-in window of its own
   const tid = wcToTab.get(wc.id);
-  const parent = null;
-  const looking = tid ? (attached.has(tid) || minis.has(tid) || (preview && preview.id === tid)) : !!(parent && parent.isVisible());
-  return { wc, tid, origin: f.origin, looking, isPrivate: tid ? isPrivateTab(tid) : false, win: (tid && minis.has(tid) && minis.get(tid).win) || (tid ? win : parent) || win };
+  const looking = !!tid && (attached.has(tid) || minis.has(tid) || !!(preview && preview.id === tid));
+  return { wc, tid, origin: f.origin, looking, isPrivate: tid ? isPrivateTab(tid) : false, win: (tid && minis.has(tid) && minis.get(tid).win) || win };
 }
 async function pkHandle(e, req, fn) {
   try {
@@ -2724,7 +2810,7 @@ ipcMain.handle('drift-pk:available', async () => {
   await passkeysReady;
   return { ok: S().settings.passkeys !== false && passkeys.available() && (!isMac || systemPreferences.canPromptTouchID()) };
 });
-ipcMain.handle('drift-pk:cancel', (e, req) => { if (pkBusy && pkBusy.wc === e.sender && req && pkBusy.id === req.id) pkBusy.cancelled = true; });
+ipcMain.handle('drift-pk:cancel', (e, req) => { if (pkOffer && req && pkOffer.wc === e.sender && pkOffer.id === req.id) pkOffer = null; if (pkBusy && pkBusy.wc === e.sender && req && pkBusy.id === req.id) pkBusy.cancelled = true; });
 
 ipcMain.handle('drift-pk:create', (e, req) => pkHandle(e, req, async (p) => {
   if (req.attachment === 'cross-platform') return { native: true }; // the site wants a USB key
@@ -2748,13 +2834,38 @@ ipcMain.handle('drift-pk:create', (e, req) => pkHandle(e, req, async (p) => {
   return { ok: reply };
 }));
 
+// Sites that sign you in from the name field ask for a passkey as soon as the page opens. If Drift
+// has one, it offers it at the bottom of the window; if not, the page just waits, as it expects to.
+let pkOffer = null; // { wc, id, use }
+ipcMain.handle('drift-pk:known', async (e) => {
+  await passkeysReady;
+  const page = S().settings.passkeys !== false && passkeys.available() && pkPage(e);
+  if (!page) return { ok: false };
+  const host = new URL(page.origin).hostname;
+  return { ok: passkeys.list().some(x => x.rpId === host || host.endsWith('.' + x.rpId)) };
+});
+ipcMain.handle('drift-pk:offer', async (e, req) => {
+  await passkeysReady;
+  const page = pkPage(e);
+  if (!page || !req || !passkeys.available() || !isB64u(req.challenge, 4096)) return { wait: true };
+  let mine = [];
+  try { mine = passkeys.forSite(checkSite(page.origin, req.rpId), (Array.isArray(req.allow) ? req.allow : []).map(a => a && a.id)); } catch { return { wait: true }; }
+  if (!mine.length) return { wait: true };
+  return new Promise((resolve) => {
+    pkOffer = {
+      wc: page.wc, id: String(req.requestId || ''),
+      use: async () => { const r = await ipcMain.handlers.get('drift-pk:get')(e, req); resolve(r && r.ok ? r : { wait: true }); },
+    };
+    toast(`Sign in to ${mine[0].rpId}${mine[0].userName ? ` as ${mine[0].userName}` : ''} with your passkey: click here`, { type: 'use-passkey' });
+  });
+});
+
 ipcMain.handle('drift-pk:get', (e, req) => pkHandle(e, req, async (p) => {
   const allow = (Array.isArray(req.allow) ? req.allow : []).filter(a => a && isB64u(a.id, 1400));
-  const elsewhere = (a) => !a.transports || !a.transports.length || a.transports.some(t => t !== 'internal'); // a phone ("hybrid") or a USB key
   const mine = passkeys.available() ? passkeys.forSite(p.rpId, allow.map(a => a.id)) : [];
   if (!mine.length) {
     if (passkeys.locked) { pkStoreReady(); return NOT_ALLOWED; }
-    return noPasskey(p, !allow.length || allow.some(elsewhere));
+    return noPasskey(p);
   }
   let entry = mine[0];
   if (mine.length > 1) {
@@ -2773,7 +2884,7 @@ ipcMain.handle('drift-pk:get', (e, req) => pkHandle(e, req, async (p) => {
 
 // What Drift's script inside a page says (src/page.js). `origin` comes from the engine, not the page.
 engine.hooks.message = async (wc, kind, d, { origin, frame, main }) => {
-  if (kind === 'drift-passkey' && d && ['create', 'get', 'cancel', 'available'].includes(d.op)) {
+  if (kind === 'drift-passkey' && d && ['create', 'get', 'cancel', 'available', 'known', 'offer'].includes(d.op)) {
     const fn = ipcMain.handlers.get('drift-pk:' + d.op);
     const value = await fn({ sender: wc, senderFrame: { origin, url: wc.getURL(), parent: main ? null : {} } }, d.req);
     if (!wc.isDestroyed()) wc.callFrame(frame, 'drift-answer', { id: d.id, value: value === undefined ? null : value });
@@ -2787,14 +2898,14 @@ engine.hooks.message = async (wc, kind, d, { origin, frame, main }) => {
 
 // The site wants a passkey Drift doesn't have. One on your phone or on a USB key works through
 // Chromium's own window; one that's only in iCloud Keychain on this Mac opens in Safari alone.
-async function noPasskey(p, elsewhere) {
+async function noPasskey(p) {
   const last = pkNoticeAt.get(p.wc.id) || 0;
-  if (Date.now() - last < 8000) return NOT_ALLOWED; // a page asking over and over
-  const buttons = [...(elsewhere ? ['Use a Phone or Security Key'] : []), ...(isMac ? ['Open in Safari'] : []), 'Choose Another Way'];
+  if (Date.now() - last < 1200) return NOT_ALLOWED; // the page asking again by itself, not you
+  const buttons = ['Use a Phone or Security Key', 'Open in Safari', 'Choose Another Way'];
   const { response } = await dialog.showMessageBox(p.win, {
     type: 'info', buttons, defaultId: 0, cancelId: buttons.length - 1,
     message: `Drift has no passkey for ${p.rpId}`,
-    detail: `${elsewhere ? 'If the passkey is on your phone, Drift shows a code to scan with it (Bluetooth has to be on). ' : ''}A passkey that’s only in iCloud Keychain on this Mac works in Safari.\n\nOnce you’re signed in, you can add a passkey for Drift in that site’s security settings.`,
+    detail: 'Passkeys saved in Apple’s Passwords can only be read by browsers Apple has approved. The same passkey on your iPhone works: Drift shows a code to scan with its camera (Bluetooth has to be on, on both).\n\nTo use Touch ID here, sign in another way once, press ⌘T and choose “Add a Passkey for This Site”.',
   });
   pkNoticeAt.set(p.wc.id, Date.now());
   if (p.gone()) return NOT_ALLOWED;
@@ -3181,7 +3292,7 @@ engine.on('engine.extensionActionPopup', ({ popup }) => { if (popup && popup.url
 // sent). "Update Now" runs update.sh, which gets the new engine, tries it out in a copy of Drift, and
 // only then puts it in place.
 const ENGINE_FILE = /^ArdiaCore-[0-9a-f]+\.tar\.xz$/; // the one for Apple silicon Macs; others have more in their name
-const ENGINE_REST = 14 * 24 * 3600e3; // a new build appears several times a day; Drift mentions one every two weeks at most
+const ENGINE_REST = 7 * 24 * 3600e3; // a new build, often with security fixes, appears several times a day; Drift mentions one a week at most
 const ENGINE_TAGS = 'https://api.github.com/repos/ardia-browser/ardia/releases?per_page=30';
 let update = null; // { tag, chromium }
 const buildInfo = () => { try { return JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'build.json'), 'utf8')); } catch { return {}; } };
@@ -3246,14 +3357,19 @@ function createWindow() {
     title: 'Drift',
     show: false,
     backgroundColor: '#00000000',
-    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 17 }, vibrancy: 'sidebar',
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 17 }, vibrancy: 'sidebar', sidebar: S().settings.sidebarWidth,
     webPreferences: { preload: PRELOAD },
   });
   engine.call('app.home', { window: win.engine });
   win.webContents.on('before-input-event', (e, input) => handleKeyInput(e, input));
   win.loadFile(path.join(UI_DIR, 'index.html'));
+  side.at = 'away';
+  edgeWatched = false;
+  emptySent = '';
+  vibrancyOn = null;
+  layoutViews();
   win.once('ready-to-show', () => { win.show(); syncWindowChrome(); });
-  win.webContents.on('did-finish-load', () => { uiVisible = true; forgetSent(); pushState(); });
+  win.webContents.on('did-finish-load', () => { uiVisible = true; forgetSent(); pushState({ anyway: true }); });
 
   let boundsTimer = null;
   const saveBounds = () => {
@@ -3264,9 +3380,13 @@ function createWindow() {
       store.save();
     }, 500);
   };
-  win.on('resize', () => { saveBounds(); positionPalette(); if (fullscreenId) layoutViews(); });
+  win.on('resize', () => { saveBounds(); layoutViews(); positionPalette(); changed({ persist: false, quiet: true }); });
   win.on('move', saveBounds);
   for (const ev of ['show', 'focus', 'restore']) win.on(ev, () => { uiVisible = true; if (pushWaiting) pushState(); });
+  win.on('side', (inside) => { side.over = inside; leaveSoon(inside ? 1200 : 220); });
+  win.on('blur', () => leaveSoon());
+  win.on('empty', () => showPalette({ mode: 'new' }));
+  win.on('notice', () => { const a = noticeAction; noticeAction = null; if (a) act(a); });
   win.on('enter-full-screen', () => changed({ persist: false }));
   win.on('leave-full-screen', () => changed({ persist: false }));
   win.on('close', (e) => {
@@ -3280,28 +3400,6 @@ function createWindow() {
 function fromOurUi(e) {
   return (win && e.sender === win.webContents) || (palette && e.sender === palette.webContents);
 }
-
-ipcMain.on('layout', (e, panes) => {
-  if (!win || e.sender !== win.webContents || !Array.isArray(panes)) return;
-  paneRects = panes.slice(0, 2).map(r => ({
-    // Edges are rounded, not sizes, so two halves of a split always add up to the window.
-    x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.x + r.width) - Math.round(r.x), height: Math.round(r.y + r.height) - Math.round(r.y),
-    radius: clamp(Math.round(Number(r.radius)) || 0, 0, 20),
-  }));
-  layoutViews();
-  positionPalette();
-});
-
-// Is the pointer over the sidebar? Asked when the pointer seems to have left it: on macOS the
-// window buttons and the title-bar area report that wrongly.
-function cursorInside(width) {
-  if (!win || win.isDestroyed()) return false;
-  const c = screen.getCursorScreenPoint();
-  const b = win.getContentBounds();
-  return c.x >= b.x - 2 && c.x <= b.x + width && c.y >= b.y - 2 && c.y <= b.y + b.height + 2;
-}
-ipcMain.handle('cursor-in-sidebar', (e, width) => fromOurUi(e) && (pretendInside || cursorInside(Number(width) || 0)));
-let pretendInside = false; // for the tests, which have no pointer
 
 ipcMain.on('preview', (e, op) => {
   if (!preview || e.sender !== preview.chrome.webContents) return;
@@ -3321,8 +3419,8 @@ ipcMain.on('context-menu', (e, p) => { if (fromOurUi(e) && p) sidebarContextMenu
 ipcMain.handle('palette:query', (e, text) => (fromOurUi(e) ? buildResults(String(text || '')) : []));
 ipcMain.handle('palette:suggest', (e, text) => (fromOurUi(e) ? fetchSuggestions(text) : []));
 
-ipcMain.on('action', (e, a) => {
-  if (!fromOurUi(e) || !a || typeof a.type !== 'string') return;
+ipcMain.on('action', (e, a) => { if (fromOurUi(e) && a && typeof a.type === 'string') act(a); });
+function act(a) {
   switch (a.type) {
     case 'select': return selectTab(a.id);
     case 'close': return closeTab(a.id);
@@ -3331,7 +3429,11 @@ ipcMain.on('action', (e, a) => {
       uiVisible = a.visible !== false;
       if (uiVisible && pushWaiting) pushState();
       return;
-    case 'edge-open': edgeOpen = !!a.open; syncWindowChrome(); return;
+    case 'use-passkey': { const o = pkOffer; pkOffer = null; if (o) o.use(); return; }
+    case 'ui-editing': side.editing = !!a.on; return;
+    case 'look':
+      look = { color: String(a.color), ink: String(a.ink), mark: String(a.mark) };
+      return syncEmpty();
     case 'split-with': return a.id && a.id !== activeId() && !space().split ? toggleSplit(a.id) : selectTab(a.id);
     case 'reset-pinned': selectTab(a.id); return void setTimeout(() => nav('reset'), 60);
     case 'switcher-pick': return commitSwitcher(a.id);
@@ -3347,7 +3449,9 @@ ipcMain.on('action', (e, a) => {
     case 'nav': return nav(a.op);
     case 'move': if (a.target && store.move(a.id, a.target)) changed(); return;
     case 'move-to-space': return moveToSpace(a.id, a.spaceId);
-    case 'switch-space': return switchSpace(a.id);
+    case 'switch-space':
+      if (a.turn) { uiTurn = Number(a.turn) || 0; changed({ persist: false }); }
+      return switchSpace(a.id);
     case 'new-space': return createSpace();
     case 'toggle-folder': {
       const f = store.find(a.id);
@@ -3365,7 +3469,12 @@ ipcMain.on('action', (e, a) => {
       changed();
       return;
     }
-    case 'sidebar-width': S().settings.sidebarWidth = clamp(Number(a.width) || 260, 200, 440); return changed();
+    case 'sidebar-width': { // while its edge is dragged, a docked page is moved but not resized
+      const w = clamp(Math.round(Number(a.width)) || 260, 200, 440);
+      side.dragged = a.live ? w : 0;
+      if (!a.live) { S().settings.sidebarWidth = w; changed(); }
+      return layoutViews();
+    }
     case 'update-engine': return checkEngineUpdate({ manual: true });
     case 'show-file': {
       const p = path.resolve(String(a.path || ''));
@@ -3380,7 +3489,7 @@ ipcMain.on('action', (e, a) => {
       return;
     default: return;
   }
-});
+}
 
 // ---------------------------------------------------------------------------
 // App lifecycle
@@ -3437,6 +3546,7 @@ if (!app.requestSingleInstanceLock()) {
       launchUrls.forEach(u => openTab(u));
       changed({ persist: false });
       importOnLaunch();
+      if (store.sidebarIsNew) setTimeout(() => { openSidebar(7000); toast('The sidebar floats over the page now: touch the left edge of the window and it comes out. ⌘S keeps it open.'); }, 1200);
       setTimeout(() => fillIcons(), 5000); // only does something if a saved tab has no icon yet
     });
 
@@ -3456,5 +3566,5 @@ module.exports.__test = {
   store: () => store, win: () => win, palette: () => palette, views, asleep, live, attached, viewsEnabled: () => viewsEnabled, downloads: () => downloads, loginStore: () => loginStore, blocker: () => blocker,
   setBattery: (b) => { onBattery = b; changed({ persist: false }); }, openPrivate, closePrivate, isPrivateTab, openPreview, closePreview, keepPreview, preview: () => preview, openMini, keepMini, minis,
   passkeys: () => passkeys, setVerify: (f) => { pkVerify = f; }, stepSwitcher, commitSwitcher, switcher: () => switcher, playing, floating, toggleMedia, mediaSummary, switchSpace,
-  pointAtSidebar: (v) => { pretendInside = v; }, makeBlocker, toggleSiteAdblock, updateBlocker, resetSite, fillIcons, menuTemplate, deleteItem, togglePin, inSafariEngine, activeWC, activeItem, space, engine, electron: require('electron'),
+  pointAtSidebar: (v) => { pretendInside = v; }, side: () => side, makeBlocker, toggleSiteAdblock, updateBlocker, resetSite, fillIcons, menuTemplate, deleteItem, togglePin, inSafariEngine, activeWC, activeItem, space, engine, electron: require('electron'),
 };

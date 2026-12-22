@@ -160,6 +160,34 @@
     ok(/^[\w-]{40,}$/.test(made), 'made a passkey: ' + made);
     const got = await js(`navigator.credentials.get({ publicKey: { rpId: 'localhost', challenge: new Uint8Array(16) } }).then(c => c.id + ' ' + c.response.signature.byteLength, e => 'error ' + e.message)`);
     ok(got.startsWith(made), 'signed in with it');
+    // The same from a sign-in window, as “Continue with …” buttons open.
+    await js(`document.body.insertAdjacentHTML('beforeend', '<button id="pk" style="position:fixed;left:20px;bottom:20px">Sign in</button>'), document.getElementById('pk').onclick = () => { window.w = open('/welcome.html', 'signin', 'width=480,height=420'); }, 1`);
+    await click('#pk'); await until(() => js('!!(window.w && w.document && w.document.title === "Welcome")'), 'the sign-in window', 8000); await sleep(400);
+    const there = await js(`Promise.race([w.navigator.credentials.get({ publicKey: { rpId: 'localhost', challenge: new w.Uint8Array(16) } }).then(c => c.id, e => 'error ' + e.message), new Promise(r => setTimeout(r, 6000, 'no answer'))])`);
+    ok(there === made, 'works in a sign-in window: ' + there);
+    await js('w.close()'); await sleep(500); D.win().focus(); await sleep(400);
+    // One that Drift doesn't have: Chromium's own window, for a phone or a USB key.
+    const before = H.call('test.windows', {});
+    answers.length = 0; answers.push('Use a Phone');
+    js(`window.pk = 'waiting', navigator.credentials.get({ publicKey: { rpId: 'localhost', challenge: new Uint8Array(16), allowCredentials: [{ type: 'public-key', id: new Uint8Array(20) }] } }).then(c => { window.pk = c.id; }, e => { window.pk = e.name; }), 1`);
+    const w = await until(() => H.call('test.windows', {}).find(x => !before.includes(x)), 'Chromium’s window for a phone or a key', 9000);
+    ok(!!w, 'a passkey on a phone or a key: ' + w); await sleep(900); if (!own) await screen('21-phone');
+    H.call('test.key', { win: win(), front: true, key: 'Escape' }); await sleep(900);
+    say('after Escape: ' + await js('window.pk'));
+    answers.length = 0;
+  });
+  await step('passkeys on a real site', async () => {
+    const c = await open('https://webauthn.io/'); await sleep(1500);
+    const press = (id) => js(`(() => { const b = [...document.querySelectorAll('button')].find(b => new RegExp('${id}', 'i').test(b.innerText)); if (b) b.click(); return !!b; })()`);
+    const name = 'drift-' + Date.now();
+    await click('input[type=text], input:not([type])'); await type(name); await sleep(300);
+    ok(await press('register'), 'the site offers to register');
+    const text = () => js('document.body.innerText');
+    ok(!!(await until(async () => /success/i.test(await text()), 'webauthn.io to accept the passkey', 12000)), 'webauthn.io accepted a passkey made by Drift');
+    await sleep(800); await press('authenticate');
+    ok(!!(await until(async () => /logged in|you're|you’re/i.test(await text()), 'webauthn.io to sign in', 12000)), 'and signed in with it: ' + c.getURL());
+    await shot('22-webauthn');
+    D.closeTab(D.space().activeTabId);
   });
   await step('ad blocker', async () => {
     await open('http://localhost:8765/article.html', 'A Quiet Morning');
@@ -248,29 +276,57 @@
     ok(!!m, 'a link from another app opened');
     if (m && m.win) m.win.close();
   });
-  await step('hidden sidebar', async () => {
+  await step('floating sidebar', async () => {
     D.selectTab(D.space().today.find(t => t.url.includes('article')).id); await sleep(600);
-    await key('s', 'cmd'); await sleep(900);
     const i = H.call('win.info', { win: win() });
+    ok(pane().x === D.side().width && pane().y === 0 && pane().x + pane().width === i.width && pane().height === i.height, 'docked: the page goes right up to the sidebar and the window’s edges: ' + JSON.stringify(pane()));
+    await key('s', 'cmd'); await sleep(900);
     const b = pane();
-    ok(b.x === 0 && b.y === 0 && b.width === i.width && b.height === i.height, 'the page fills the window: ' + JSON.stringify(b));
+    ok(b.x === 0 && b.y === 0 && b.width === i.width && b.height === i.height, 'away: the page fills the window: ' + JSON.stringify(b));
     await shot('07-full');
+    await js('window.hit = null; addEventListener("mousedown", (e) => { window.hit = [e.clientX, e.clientY]; }, true)');
+    for (const [x, y] of [[40, 12], [500, 6]]) { H.call('test.click', { win: win(), x, y }); await sleep(250); ok(String(await js('window.hit')) === `${x},${y}`, `the page’s very top can be clicked at ${x}, ${y}: ` + await js('window.hit')); }
     D.pointAtSidebar(true); D.win().edge(true); await sleep(900);
+    ok(D.side().at === 'floating' && pane().x === 0 && pane().width === i.width, 'the edge brings it out over the page, which stays where it is');
+    say('views: ' + JSON.stringify(H.call('test.views', { win: win() })));
     await shot('08-edge');
-    ok(pane().x > 100, 'the edge brings the sidebar out');
-    D.pointAtSidebar(false); D.win().edge(false); await sleep(1200);
-    ok(pane().x === 0, 'and it goes away again');
-    await key('s', 'cmd'); await sleep(800);
-    ok(pane().x > 100 && !D.store().state.settings.sidebarVisible === false, 'and back');
+    H.call('test.click', { win: win(), x: 700, y: 6 }); await sleep(250); ok(String(await js('window.hit')) === '700,6', 'and can still be clicked beside it');
+    const other = D.space().today.find(t => t.id !== D.space().activeTabId);
+    const r = await ui(`(() => { const r = document.querySelector('[data-id="${other.id}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    H.call('test.click', { win: win(), x: r.x + 5, y: r.y + 5 }); await sleep(500);
+    ok(D.space().activeTabId === other.id && D.side().at === 'floating', 'a tab in it can be clicked');
+    D.pointAtSidebar(false); await sleep(2600);
+    ok(D.side().at === 'away', 'it goes when the pointer has gone');
+    D.pointAtSidebar(true); D.win().edge(true); await sleep(500);
+    await uiClick('#btn-sidebar'); await sleep(700);
+    ok(D.side().at === 'docked' && pane().x === D.side().width && pane().x + pane().width === i.width, 'its button keeps it open: ' + JSON.stringify(pane()));
+    D.pointAtSidebar(false); D.win().edge(false);
+    await sleep(600); await shot('08-docked');
+    const slot = D.space().activeTabId; D.space().activeTabId = null; D.changed(); await key('s', 'cmd'); await sleep(800);
+    ok(D.side().at === 'floating', 'with nothing open it stays out'); await shot('08-empty');
+    D.selectTab(slot); await key('s', 'cmd'); await sleep(700);
+    ok(D.side().at === 'docked', 'and back');
   });
   await step('swiping between spaces', async () => {
     const from = D.space().id;
-    const r = await H.start('test.swipe', { win: win(), x: 120, y: 420, dx: -22, dy: 0, steps: 10 });
+    await ui('window.__ticks = [], window.__watch = true, (function f(t) { __ticks.push(t); if (__watch) requestAnimationFrame(f); })(performance.now()), 1');
+    const go = H.start('test.swipe', { win: win(), x: 120, y: 420, dx: -14, dy: 0, steps: 22 });
+    await sleep(200); await shot('20-swipe');
+    const r = await go;
     say('swipe event: ' + JSON.stringify(r));
-    await sleep(900);
+    await sleep(40); say('settling: ' + JSON.stringify(await ui('({ flight: !!flight, shownId })')));
+    await sleep(800);
+    const t = await ui('(window.__watch = false, __ticks.slice(1).map((t, i) => t - __ticks[i]))');
+    say(`sidebar frames: ${t.length}, usually ${t.slice().sort((a, b) => a - b)[t.length >> 1].toFixed(1)} ms apart, at most ${Math.max(...t).toFixed(1)}`);
     ok(D.space().id !== from, `two fingers changed the space (${from} → ${D.space().id})`);
+    ok(await ui('shownId === state.activeSpaceId && !ghost && !flight && x === 0'), 'and the sidebar has come to rest there');
     await H.start('test.swipe', { win: win(), x: 120, y: 420, dx: 22, dy: 0, steps: 10 }); await sleep(900);
     ok(D.space().id === from, 'and back');
+    for (const dx of [-30, -30, 30, 30]) { await H.start('test.swipe', { win: win(), x: 120, y: 420, dx, dy: 0, steps: 5 }); await sleep(30); }
+    await sleep(900);
+    ok(D.space().id === from && await ui(`shownId === '${from}' && !ghost && !flight && x === 0`), 'four quick swipes, there and back: ' + D.space().id);
+    await H.start('test.swipe', { win: win(), x: 120, y: 420, dx: 3, dy: 14, steps: 10 }); await sleep(400);
+    ok(D.space().id === from, 'scrolling up and down is left alone');
   });
   await step('error screen', async () => {
     D.openTab('https://no-such-site.invalid/');

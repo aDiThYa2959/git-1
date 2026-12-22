@@ -158,6 +158,7 @@ class WebContentsView {
     this.view = this.webContents.view;
   }
   setBounds(r) { this.bounds = r; if (!this.webContents.gone) call('view.frame', { view: this.view, x: r.x, y: r.y, width: r.width, height: r.height }); }
+  glide(x, y) { if (!this.webContents.gone) call('view.glide', { view: this.view, x, y }); } // comes to its place from there
   getBounds() { return this.bounds || { x: 0, y: 0, width: 0, height: 0 }; }
   setBorderRadius(radius) { if (!this.webContents.gone) call('view.radius', { view: this.view, radius }); }
   setBackgroundColor(color) { if (!this.webContents.gone) call('view.color', { view: this.view, color }); }
@@ -180,15 +181,16 @@ class BrowserWindow extends EventEmitter {
     if (!mainWindow.engine) { mainWindow.engine = w.engine; defaultLoaded(); }
     windows.set(this.id, this);
     this.webContents = new UiContents({ opaque: !o.vibrancy });
-    call('win.ui', { win: this.id, view: this.webContents.view });
+    // `sidebar`: the interface is only the sidebar, that many points wide, over or beside the pages.
+    call('win.ui', { win: this.id, view: this.webContents.view, ...(o.sidebar ? { side: o.sidebar } : {}) });
     this.webContents.once('did-finish-load', () => this.emit('ready-to-show'));
     this.contentView = {
-      addChildView: (v) => {
+      addChildView: (v, level = 1) => { // see LevelOf in native/window.mm
         if (this.gone || v.webContents.gone) return;
         if (v.webContents instanceof TabContents && v.webContents.window !== this.engine) moveTab(v.webContents, this.engine);
         const fresh = v.parent !== this;
         v.parent = this;
-        call('view.add', { win: this.id, view: v.view });
+        call('view.add', { win: this.id, view: v.view, level });
         if (fresh && v.webContents._show) v.webContents._show();
       },
       removeChildView: (v) => {
@@ -227,6 +229,14 @@ class BrowserWindow extends EventEmitter {
   // Tells when the pointer reaches the window's left edge, or leaves it. Costs nothing while
   // the pointer is anywhere else.
   watchEdge(fn) { this.edge = fn; this._call('win.edge', { on: !!fn }); }
+  // The sidebar: 'away', 'floating' over the page or 'docked' beside it. `pages`: how far from their
+  // new place the pages set off.
+  side(to, width, { animate = false, pages = 0 } = {}) { this._call('win.side', { to: ['away', 'floating', 'docked'].indexOf(to), width, animate, pages }); }
+  // What's behind the pages, or in their place when there are none.
+  empty(o) { this._call('win.empty', o); }
+  notice(text, clickable) { this._call('win.notice', { text: String(text), clickable: !!clickable }); }
+  // A menu is open, or the mouse button is down.
+  isBusy() { return !!this._info().busy; }
 }
 let focused = null;
 BrowserWindow.getFocusedWindow = () => focused;
@@ -236,7 +246,7 @@ on('win', ({ win, name, inside }) => {
   if (name === 'focus') focused = w; else if ((name === 'blur' || name === 'closed') && focused === w) focused = null;
   if (name === 'edge') { if (w.edge) w.edge(!!inside); return; }
   if (name === 'closed') { w.gone = true; windows.delete(win); w.webContents.close(); }
-  w.emit(name);
+  w.emit(name, inside);
 });
 // The red button, ⌘W on an empty window and so on. True = go ahead and close it.
 answer('win.close', ({ win }) => {

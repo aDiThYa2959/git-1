@@ -134,6 +134,11 @@ void InstallTestOps(void) {
     [all removeObject:@0];
     return all.allObjects;
   };
+  o[@"test.windows"] = ^id(Args *a) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSWindow *w in NSApp.windows) if (w.visible) [out addObject:[NSString stringWithFormat:@"%@ %ld %@", w.className, (long)w.windowNumber, NSStringFromSize(w.frame.size)]];
+    return out;
+  };
   o[@"test.handsoff"] = ^id(Args *a) { HandsOff(); return nil; };
   o[@"test.panels"] = ^id(Args *a) { // the Mac's own Save and Open panels that are up now
     NSMutableArray *out = [NSMutableArray array];

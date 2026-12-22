@@ -162,19 +162,20 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     'dialog.boxNow': (a) => boxAnswer(a),
     'menu.set': (a) => { D.bar = a.items; },
     'win.new': (a) => { const w = { id: ++last, engine: ++lastEngineWindow, args: a, visible: false, full: false, zoomed: false, x: a.x ?? 50, y: a.y ?? 60, width: a.width, height: a.height, order: [], buttons: true }; D.windows.set(w.id, w); return { win: w.id, engine: w.engine }; },
-    'win.holder': () => { D.holders = (D.holders || 0) + 1; return ++lastEngineWindow; }, 'win.ui': (a) => { D.windows.get(a.win).ui = a.view; }, 'win.info': (a) => { const w = D.windows.get(a.win); return { x: w.x, y: w.y, width: w.width, height: w.height, normal: { x: w.x, y: w.y, width: w.width, height: w.height }, full: w.full, minimized: false, zoomed: w.zoomed, visible: w.visible, number: w.id }; },
+    'win.holder': () => { D.holders = (D.holders || 0) + 1; return ++lastEngineWindow; }, 'win.ui': (a) => { D.windows.get(a.win).ui = a.view; }, 'win.info': (a) => { const w = D.windows.get(a.win); return { x: w.x, y: w.y, width: w.width, height: w.height, normal: { x: w.x, y: w.y, width: w.width, height: w.height }, full: w.full, minimized: false, zoomed: w.zoomed, visible: w.visible, busy: !!D.busyMouse, number: w.id }; },
     'win.show': (a) => { const w = D.windows.get(a.win); w.visible = true; later(() => tell('win', { win: a.win, name: 'focus' })); }, 'win.hide': (a) => { D.windows.get(a.win).visible = false; }, 'win.focus': (a) => { later(() => tell('win', { win: a.win, name: 'focus' })); },
     'win.close': (a) => { later(() => { if (D.ask('win.close', { win: a.win })) { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); } }); },
     'win.closeOther': () => false, 'win.destroy': (a) => { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); },
     'win.full': (a) => { const w = D.windows.get(a.win); w.full = a.on; later(() => tell('win', { win: a.win, name: a.on ? 'enter-full-screen' : 'leave-full-screen' })); },
     'win.zoom': (a) => { D.windows.get(a.win).zoomed = !D.windows.get(a.win).zoomed; }, 'win.minimize': () => {}, 'win.restore': () => {}, 'win.vibrancy': (a) => { D.windows.get(a.win).vibrancy = a.on; }, 'win.color': (a) => { D.windows.get(a.win).color = a.color; }, 'win.buttons': (a) => { D.windows.get(a.win).buttons = a.on; }, 'win.edge': (a) => { D.windows.get(a.win).edge = a.on; },
+    'win.side': (a) => { const w = D.windows.get(a.win); w.side = { ...a, at: ['away', 'floating', 'docked'][a.to] }; (w.sides = w.sides || []).push(w.side); }, 'win.empty': (a) => { D.windows.get(a.win).empty = a; }, 'win.notice': (a) => { D.toasts.push(a.text); },
     'ui.new': () => { D.views.set(++last, { id: last, kind: 'ui', sent: [] }); return last; },
     'ui.load': (a) => { const v = view(a.view); v.path = a.path; later(() => { if (D.views.has(a.view)) tell('ui.loaded', { view: a.view }); }, 2); },
-    'ui.send': (a) => { const v = view(a.view); const m = { channel: a.channel, data: JSON.parse(a.json) }; v.sent.push(m); if (a.channel === 'toast') D.toasts.push(m.data.text); if (a.channel === 'state') later(() => D.report(a.view)); },
+    'ui.send': (a) => { const v = view(a.view); const m = { channel: a.channel, data: JSON.parse(a.json) }; v.sent.push(m); },
     'ui.reply': (a) => { const r = replies.get(a.reply); replies.delete(a.reply); r(JSON.parse(a.json)); },
     'page.new': () => { D.views.set(++last, { id: last, kind: 'page' }); return last; }, 'page.attach': (a) => { view(a.page).tab = a.tab; }, 'page.cover': (a) => { view(a.page).cover = a.path ? a : null; }, 'page.devtools': (a) => { view(a.page).devtools = a.open; },
     'view.frame': (a) => { Object.assign(view(a.view), { frame: [a.x, a.y, a.width, a.height] }); }, 'view.radius': (a) => { view(a.view).radius = a.radius; }, 'view.color': (a) => { view(a.view).color = a.color; },
-    'view.add': (a) => { const w = D.windows.get(a.win); w.order = [...w.order.filter(x => x !== a.view), a.view]; view(a.view).win = a.win; }, 'view.remove': (a) => { for (const w of D.windows.values()) w.order = w.order.filter(x => x !== a.view); view(a.view).win = 0; },
+    'view.add': (a) => { const w = D.windows.get(a.win); view(a.view).level = a.level; const rest = w.order.filter(x => x !== a.view); const i = rest.findIndex(x => view(x).level > a.level); rest.splice(i < 0 ? rest.length : i, 0, a.view); w.order = rest; view(a.view).win = a.win; }, 'view.glide': () => {}, 'view.remove': (a) => { for (const w of D.windows.values()) w.order = w.order.filter(x => x !== a.view); view(a.view).win = 0; },
     'view.focus': (a) => { D.focusedView = a.view; }, 'view.destroy': (a) => { for (const w of D.windows.values()) w.order = w.order.filter(x => x !== a.view); D.views.delete(a.view); },
     'web.new': (a) => { view(a.page).web = { store: a.store }; }, 'web.close': (a) => { view(a.page).web = null; }, 'web.load': (a) => { view(a.page).web.url = a.url; later(() => { for (const [name, more] of [['loading', { loading: true }], ['url', { url: a.url }], ['title', { title: 'Safari: ' + a.url }], ['loading', { loading: false }]]) tell('web', { page: a.page, name, ...more }); }, 2); },
     'web.do': (a) => { view(a.page).web.did = a.op; }, 'web.mute': (a) => { view(a.page).web.muted = a.muted; }, 'web.zoom': (a) => { view(a.page).web.zoom = a.factor; }, 'web.find': () => {}, 'web.inspect': () => {}, 'web.sleep': () => true, 'web.wake': () => {},
@@ -196,16 +197,6 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
   host.start = (op, args, cb) => { const f = starts[op]; if (!f) { D.errors.push('no such request: ' + op); cb('no such request: ' + op, null); return; } Promise.resolve().then(() => f(plain(args))).then(v => cb(null, give(v)), e => cb(e.message, null)); };
   ctx.__host = host;
 
-  // The sidebar's part: it says where pages go each time it's told about a change.
-  D.report = (v) => {
-    const w = [...D.windows.values()].find(x => x.ui === v);
-    if (!w || !D.t) return;
-    const st = D.t.store().state; const sp = st.spaces.find(x => x.id === st.activeSpaceId);
-    const side = st.settings.sidebarVisible === false ? 0 : st.settings.sidebarWidth || 260;
-    const gap = side ? 8 : 0; const W = w.width - side - gap; const r = side ? 10 : 0;
-    const panes = !sp.activeTabId ? [] : sp.split ? [{ x: side, y: gap, width: W / 2, height: w.height - gap * 2, radius: r }, { x: side + W / 2, y: gap, width: W / 2, height: w.height - gap * 2, radius: r }] : [{ x: side, y: gap, width: W, height: w.height - gap * 2, radius: r }];
-    tell('ui.message', { view: v, channel: 'layout', payload: panes });
-  };
   D.act = (action) => { const w = [...D.windows.values()][0]; tell('ui.message', { view: w.ui, channel: 'action', payload: action }); };
   D.query = (channel, payload, v) => new Promise((resolve) => { const w = [...D.windows.values()][0]; replies.set(++lastReply, resolve); tell('ui.invoke', { view: v || w.ui, channel, payload, reply: lastReply }); });
 

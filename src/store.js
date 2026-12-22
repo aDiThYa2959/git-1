@@ -46,7 +46,8 @@ function defaultState() {
       searchEngine: 'google',
       searchSuggestions: true,
       sidebarWidth: 260,
-      sidebarVisible: true,
+      sidebarVisible: false, // stays beside the page; otherwise it floats over it when the pointer's at the left edge
+      sidebarFloats: true, // it's been explained
       adblock: true,
       sleepAfterMinutes: 30, // unload tabs you haven't looked at for this long
       batterySaver: true, // on battery: sleep tabs after 10 minutes, no window translucency
@@ -95,6 +96,9 @@ class Store {
     this.state = loaded && Array.isArray(loaded.spaces) && loaded.spaces.length
       ? { ...base, ...loaded, settings: { ...base.settings, ...(loaded.settings || {}) } }
       : base;
+    // Before 1.1 the sidebar could only stand beside the page.
+    this.sidebarIsNew = !(loaded && loaded.settings && loaded.settings.sidebarFloats);
+    if (this.sidebarIsNew) { this.state.settings.sidebarVisible = false; this.state.settings.sidebarFloats = true; }
     if (!this.state.spaces.find(s => s.id === this.state.activeSpaceId)) {
       this.state.activeSpaceId = this.state.spaces[0].id;
     }

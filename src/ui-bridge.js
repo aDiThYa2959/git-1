@@ -15,15 +15,14 @@
   window.drift = Object.freeze({
     platform: 'darwin',
     dispatch: (action) => send('action', action),
-    reportLayout: (panes) => send('layout', panes),
     contextMenu: (payload) => send('context-menu', payload),
     query: (text) => ask('palette:query', text),
     suggest: (text) => ask('palette:suggest', text),
-    cursorInSidebar: (width) => ask('cursor-in-sidebar', width),
+    haptic: () => send('haptic'),
     preview: (op) => send('preview', op),
     mini: (action) => send('mini', action),
     onPaletteClose: on('palette:close'), onSwitcherMove: on('switcher:move'), onPreviewClose: on('preview:close'),
-    onMini: on('mini:state'), onMiniEdit: on('mini:edit'), onState: on('state'), onToast: on('toast'), onEdge: on('edge'), onEdit: on('edit'),
+    onMini: on('mini:state'), onMiniEdit: on('mini:edit'), onState: on('state'), onEdit: on('edit'),
     onPaletteOpen: on('palette:open'), onFindResult: on('find:result'), onSwipe: on('swipe'),
   });
   if (/\/error\.html$/.test(location.pathname)) {
