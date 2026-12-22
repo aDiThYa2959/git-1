@@ -21,8 +21,11 @@
     ok(list.length === 3, 'passwords: ' + list.map(e => e.origin + ' ' + e.username).join(', '));
     c.loadURL('http://localhost:8765/form.html').catch(() => {});
     await until(() => c.getTitle() === 'Form' && !c.isLoading(), 'the form'); await sleep(1500);
-    H.call('test.click', { win: D.win().id, x: 700, y: 500 }); await sleep(600);
-    const filled = await c.executeJavaScript('[...document.querySelectorAll("input")].map(i => i.value).join(" / ")');
+    let filled = ''; // a page only gets to see them once you've clicked in it
+    for (let i = 0; i < 8 && !/-/.test(filled); i++) {
+      H.call('test.click', { win: D.win().id, x: 700, y: 500 }); await sleep(600);
+      filled = await c.executeJavaScript('[...document.querySelectorAll("input")].map(i => i.value).join(" / ")');
+    }
     ok(['old-user / old-pass', 'arc-user / arc-pass'].includes(filled), 'and they’re filled in: ' + filled);
     c.loadURL('http://localhost:8765/article.html').catch(() => {}); await sleep(1500);
     D.switchSpace('s2');

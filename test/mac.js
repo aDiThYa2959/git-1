@@ -340,7 +340,7 @@
   });
   await step('real sites', async () => {
     await open('https://github.com/'); await sleep(2500); await shot('13-github');
-    await open('https://www.youtube.com/watch?v=aqz-KE-bpKQ'); // starts by itself, as in Arc
+    await open('https://www.youtube.com/watch?v=aqz-KE-bpKQ'); wc().setAudioMuted(true); // starts by itself, as in Arc; nobody has to hear it
     const playing = () => js('(() => { const v = document.querySelector("video"); if (!v) return null; const q = v.getVideoPlaybackQuality(); return { t: v.currentTime, paused: v.paused, muted: v.muted, size: v.videoWidth + "x" + v.videoHeight, dropped: q.droppedVideoFrames, all: q.totalVideoFrames, ad: !!document.querySelector(".ad-showing") }; })()');
     const v = await until(async () => { const x = await playing(); return x && x.t > 1 && x; }, 'a YouTube video to start by itself', 12000);
     ok(v && !v.paused && !v.muted, 'a YouTube video plays with sound: ' + JSON.stringify(v));
@@ -349,6 +349,7 @@
     const w = await playing();
     ok(w && w.size === '3840x2160' && w.t > 4, 'in 4K: ' + JSON.stringify(w));
     await shot('14-youtube');
+    D.closeTab(D.space().activeTabId);
   });
   // Axinom gives this out for everybody's tests (github.com/shaka-project/shaka-player, demo/common/assets.js).
   const AXINOM = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ewogICJ2ZXJzaW9uIjogMSwKICAiY29tX2tleV9pZCI6ICI2OWU1NDA4OC1lOWUwLTQ1MzAtOGMxYS0xZWI2ZGNkMGQxNGUiLAogICJtZXNzYWdlIjogewogICAgInR5cGUiOiAiZW50aXRsZW1lbnRfbWVzc2FnZSIsCiAgICAidmVyc2lvbiI6IDIsCiAgICAibGljZW5zZSI6IHsKICAgICAgImFsbG93X3BlcnNpc3RlbmNlIjogdHJ1ZQogICAgfSwKICAgICJjb250ZW50X2tleXNfc291cmNlIjogewogICAgICAiaW5saW5lIjogWwogICAgICAgIHsKICAgICAgICAgICJpZCI6ICI0MDYwYTg2NS04ODc4LTQyNjctOWNiZi05MWFlNWJhZTFlNzIiLAogICAgICAgICAgImVuY3J5cHRlZF9rZXkiOiAid3QzRW51dVI1UkFybjZBRGYxNkNCQT09IiwKICAgICAgICAgICJ1c2FnZV9wb2xpY3kiOiAiUG9saWN5IEEiCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgImNvbnRlbnRfa2V5X3VzYWdlX3BvbGljaWVzIjogWwogICAgICB7CiAgICAgICAgIm5hbWUiOiAiUG9saWN5IEEiLAogICAgICAgICJwbGF5cmVhZHkiOiB7CiAgICAgICAgICAibWluX2RldmljZV9zZWN1cml0eV9sZXZlbCI6IDE1MCwKICAgICAgICAgICJwbGF5X2VuYWJsZXJzIjogWwogICAgICAgICAgICAiNzg2NjI3RDgtQzJBNi00NEJFLThGODgtMDhBRTI1NUIwMUE3IgogICAgICAgICAgXQogICAgICAgIH0KICAgICAgfQogICAgXQogIH0KfQ.l8PnZznspJ6lnNmfAE9UQV532Ypzt1JXQkvrk8gFSRw';
@@ -362,10 +363,11 @@
     answers.length = 0;
     const film = () => js('(() => { const v = document.querySelector("video"); if (v && v.paused && v.readyState > 1) v.play(); return v ? { t: v.currentTime, paused: v.paused, size: v.videoWidth + "x" + v.videoHeight, keys: !!(v.mediaKeys || v.webkitKeys), error: v.error && v.error.message } : null; })()').catch(() => null);
     const show = async (name, ...how) => { // Apple's
-      D.openTab(demo(...how)); await sleep(1500);
+      D.openTab(demo(...how)); wc().setAudioMuted(true); await sleep(1500);
       const v = await until(async () => { const x = wc() && wc().web && await film(); return x && x.t > 2 && x.keys && x; }, name + ' to play', 30000);
       ok(!!v, `${name}, with Apple’s copy protection, plays: ` + JSON.stringify(v || await film()));
       await shot('16-' + name.toLowerCase().replace(/ /g, '-'));
+      D.closeTab(D.space().activeTabId);
     };
     await show('Big Buck Bunny', 'https://na-fps.ezdrm.com/demo/ezdrm/master.m3u8', 'com.apple.fps', 'https://fps.ezdrm.com/api/licenses/b99ed9e5-c641-49d1-bfa8-43692b686ddb', { serverCertificateUri: 'https://fps.ezdrm.com/demo/video/eleisure.cer' });
     await show('Tears of Steel', 'https://media.axprod.net/TestVectors/Hls/protected_hls_1080p_h264_singlekey/manifest.m3u8', 'com.apple.fps', 'https://drm-fairplay-licensing.axprod.net/AcquireLicense', { serverCertificateUri: 'https://vtb.axinom.com/FPScert/fairplay.cer', headers: { 'X-AxDRM-Message': AXINOM } });
