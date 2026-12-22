@@ -24,7 +24,7 @@
     if (only && !only.some(x => name.includes(x))) return;
     say(`--- ${name}`); lag = 0;
     try { await Promise.race([fn(), sleep(limit).then(() => { throw new Error(`not finished after ${limit / 1000} s`); })]); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); await sleep(700); }
-    say(`    longest pause ${lag} ms`);
+    if (lag) say(`    longest pause ${lag} ms`);
   };
   const answers = [];
   H.answer('test.dialog', (a) => { const r = answers.shift(); say(`DIALOG ${a.message} [${a.buttons.join(' | ')}] → ${r === undefined ? 'cancel' : r}`); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
@@ -40,7 +40,9 @@
   const pal = (code) => D.palette().webContents.executeJavaScript(code);
 
   let lag = 0, tick = Date.now(); // the longest moment Drift was too busy to react
-  setInterval(() => { const now = Date.now(); lag = Math.max(lag, now - tick - 20); tick = now; }, 20);
+  const pulse = setInterval(() => { const now = Date.now(); lag = Math.max(lag, now - tick - 20); tick = now; }, 20);
+  // If an earlier try crashed, its report goes with the results (only Drift's, only from the last hours).
+  if (own) await H.start('proc.run', { file: '/bin/bash', args: ['-c', 'find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name "Drift*" -mmin -240 -exec cp -p {} "$1/" \\;', 'x', out], timeout: 8000 }).catch(() => {});
   const t0 = Date.now();
   await until(() => D.viewsEnabled(), 'pages to be allowed', 40000);
   say(`pages allowed after ${Date.now() - t0} ms`);
@@ -319,16 +321,42 @@
     await open('https://github.com/'); await sleep(2500); await shot('13-github');
     await open('https://www.youtube.com/'); await sleep(3500); await shot('14-youtube');
   });
+  // What each of Drift's processes uses: [name, share of one processor core, memory]
+  const me = globalThis.__driftInfo.pid;
+  const processes = async () => {
+    const web = new Set(H.call('test.webkit', {}).map(Number));
+    const m = new Map();
+    for (const l of (await H.start('proc.run', { file: '/bin/ps', args: ['-axo', 'pid=,ppid=,time=,args='], timeout: 8000 })).out.split('\n')) {
+      const x = /^\s*(\d+)\s+(\d+)\s+(\d+):(\d+\.\d+)\s+(.*)$/.exec(l);
+      if (!x || !(+x[1] === me || +x[2] === me || web.has(+x[1])) || /^\/bin\/ps/.test(x[5])) continue;
+      const a = x[5];
+      const kind = +x[1] === me ? 'Drift' : web.has(+x[1]) ? 'WebKit ' + (/WebKit\.(\w+)/.exec(a) || [, ''])[1] : /--type=gpu/.test(a) ? 'graphics' : /--extension-process/.test(a) ? 'extension' : /--type=renderer/.test(a) ? 'page' : (/--utility-sub-type=([\w.]+)/.exec(a) || [, 'other'])[1].replace(/\.mojom.*/, '');
+      m.set(+x[1], { kind, t: +x[3] * 60 + +x[4] });
+    }
+    return m;
+  };
+  const measure = async (what, settle, seconds) => {
+    await sleep(settle * 1000);
+    const a = await processes(); const t = Date.now();
+    await sleep(seconds * 1000);
+    const b = await processes(); const s = (Date.now() - t) / 1000;
+    const top = (await H.start('proc.run', { file: '/usr/bin/top', args: ['-l', '1', '-stats', 'pid,mem', ...[...b.keys()].flatMap(p => ['-pid', String(p)])], timeout: 9000 }).catch(() => ({ out: '' }))).out;
+    const mem = new Map([...top.matchAll(/^(\d+)\s+([\d.]+)([KMG])/gm)].map(x => [+x[1], x[2] * { K: 1 / 1024, M: 1, G: 1024 }[x[3]]]));
+    const rows = [...b].map(([p, x]) => ({ ...x, cpu: a.has(p) ? (x.t - a.get(p).t) / s * 100 : 0, mb: mem.get(p) || 0 })).sort((x, y) => y.cpu - x.cpu || y.mb - x.mb);
+    const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+    say(`${what}: ${sum('cpu').toFixed(2)}% of one core, ${Math.round(sum('mb'))} MB in ${rows.length} processes\n` + rows.map(r => `   ${r.cpu.toFixed(2)}%  ${Math.round(r.mb)} MB  ${r.kind}`).join('\n'));
+    return sum('cpu');
+  };
   await step('power when idle', async () => {
-    D.sleepTabs(0);
+    clearInterval(pulse); lag = 0;
+    D.switchSpace('s1');
     D.selectTab(D.space().today.find(t => t.url.includes('article')).id);
-    await sleep(8000);
-    const me = globalThis.__driftInfo.pid;
-    const web = H.call('test.webkit', {}).join(' ');
-    const mine = `ps -axo pid=,ppid=,time= | awk -v web=" ${web} " '$1==${me} || $2==${me} || index(web, " " $1 " ") {split($3,t,/[:.]/); print $1, t[1]*6000+t[2]*100+t[3]}'`;
-    const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `a="$(${mine})"; sleep 20; b="$(${mine})"; awk 'NR==FNR{a[$1]=$2;next} ($1 in a){s+=$2-a[$1]} END{printf "processor used while idle: %.2f%% of one core\\n", s/20}' <(echo "$a") <(echo "$b"); top -l 1 -stats pid,command,mem $(echo "$b" | awk '{printf "-pid %s ", $1}') 2>&1 | awk '/^PID/{on=1} on' | head -40`], timeout: 60000 });
-    say('idle: ' + r.out + r.err);
-  });
+    D.sleepTabs(0);
+    await measure('just after putting tabs to sleep', 5, 10);
+    const cpu = await measure('idle', 15, 20);
+    ok(cpu < 2, `little work when nothing happens: ${cpu.toFixed(2)}%`);
+    D.win().hide(); await measure('hidden', 3, 15); D.win().show(); await sleep(500);
+  }, 120000);
   await step('site icons', async () => {
     D.fillIcons();
     const all = () => [...D.store().state.favorites, ...D.store().state.spaces.flatMap(s => s.pinned.flatMap(t => t.children || t))].filter(t => /^https:/.test(t.url));

@@ -13,7 +13,7 @@ function formatBytes(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
-const STATES = { complete: 'completed', completed: 'completed', cancelled: 'cancelled', canceled: 'cancelled', interrupted: 'interrupted', in_progress: 'progressing', inProgress: 'progressing' };
+const STATES = { finished: 'completed', cancelled: 'cancelled', failed: 'interrupted', downloading: 'progressing' }; // the engine's word → Drift's
 
 function createDownloads({ app, settings, save, toast, changed, sessions, keep }) {
   const list = []; // newest first: { id, name, url, path, state, received, total, started, session }

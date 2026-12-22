@@ -2,6 +2,7 @@
 #import "drift.h"
 #include <dlfcn.h>
 #include <objc/runtime.h>
+#include <unistd.h>
 
 static JSContext *gCore;
 JSContext *Core(void) { return gCore; }
@@ -108,6 +109,7 @@ void StartCore(void) {
   [ctx evaluateScript:code withSourceURL:[NSURL fileURLWithPath:file]];
   if (Launch.testScript.length) {
     NSString *t = [NSString stringWithContentsOfFile:Launch.testScript encoding:NSUTF8StringEncoding error:nil];
-    [ctx evaluateScript:t withSourceURL:[NSURL fileURLWithPath:Launch.testScript]];
+    if (t) [ctx evaluateScript:t withSourceURL:[NSURL fileURLWithPath:Launch.testScript]];
+    else { Log(@"there's no test script at %@", Launch.testScript); _exit(4); }
   }
 }

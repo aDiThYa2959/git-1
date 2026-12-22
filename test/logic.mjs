@@ -146,9 +146,9 @@ const tests = {
   async 'downloads'(D) {
     ok(D.downloadSettings && D.downloadSettings.askWhereToSave === true, 'the engine is told to ask');
     const say = (d) => D.tell('service', { topic: 'downloads.changed', json: JSON.stringify({ profile: 'Default', download: { id: 'd1', url: 'https://x.example/a.zip', filename: 'a.zip', startTime: Date.now(), ...d } }) });
-    say({ state: 'in_progress', received: 10, total: 100 });
+    say({ state: 'downloading', received: 10, total: 100 });
     ok(D.t.downloads().summary().active === 1, 'in the list');
-    say({ state: 'complete', received: 100, total: 100, path: D.dir + '/Downloads/a.zip' });
+    say({ state: 'finished', received: 100, total: 100, path: D.dir + '/Downloads/a.zip' });
     ok(D.t.downloads().get('d1').state === 'completed' && D.toasts.some(t => /a\.zip/.test(t)), 'done: ' + D.toasts);
   },
   async 'permissions'(D) {

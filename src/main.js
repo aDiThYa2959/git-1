@@ -922,6 +922,7 @@ function keepMini(m) {
   try { m.win.contentView.removeChildView(m.view); } catch { /* window gone */ }
   if (store.space(m.spaceId)) S().activeSpaceId = m.spaceId;
   adoptView(m.tab, m.view);
+  engine.moveTab(m.view.webContents, win.engine); // first: closing a window closes the pages in it
   m.win.destroy();
   win.show();
   win.focus();

@@ -27,9 +27,14 @@ if lsof -nP -iTCP:8765 -sTCP:LISTEN >/dev/null 2>&1; then die "Something else on
 if python3 -c 1 >/dev/null 2>&1; then python3 -m http.server 8765 --bind 127.0.0.1 --directory "$here/test/pages" >/dev/null 2>&1 &
 else ruby -run -e httpd -- --bind-address=127.0.0.1 --port=8765 "$here/test/pages" >/dev/null 2>&1 & fi
 web=$!; app=""
-trap 'kill $web $app 2>/dev/null' EXIT
+tidy() { # what macOS itself keeps for the test copy outside this folder
+  for d in WebKit Caches HTTPStorages "Saved Application State"; do rm -rf "$HOME/Library/$d/app.drift.browser.test" "$HOME/Library/$d/app.drift.browser.test.savedState" "$HOME/Library/$d/app.drift.browser.test.binarycookies"; done
+  rm -f "$HOME/Library/Preferences/app.drift.browser.test.plist"
+}
+trap 'kill $web $app 2>/dev/null; tidy' EXIT
+trap 'exit 0' INT TERM HUP
 
-run() { # name, seconds
+run() { # name (test/<name>.js), seconds
   local out="$here/results/$v"
   DRIFT_OWN_MAC=1 DRIFT_RESULTS="$out" DRIFT_ONLY="${only:-}" DRIFT_TEST_ARC_DIR="$w/arc" DRIFT_TEST_ARC_KEYCHAIN_PASSWORD=arc-test \
     "$w/app/Drift Test.app/Contents/MacOS/Drift" --drift-test="$here/test/$1.js" --drift-data="$w/data-$1" > "$out/$1.log" 2>&1 & app=$!
@@ -52,12 +57,14 @@ while [ "$(date +%s)" -lt $stop ]; do
   plutil -remove CFBundleURLTypes "$a/Contents/Info.plist"; plutil -remove CFBundleDocumentTypes "$a/Contents/Info.plist"
   chmod +x "$a/Contents/MacOS/Drift"; xattr -cr "$a" 2>/dev/null
   codesign --force --deep --sign - "$a" > "results/$v/sign.log" 2>&1 || { echo sign > "results/$v/failed"; continue; }
-  cp -R seed/main "$w/data-main"; cp -R seed/movein "$w/data-movein"; cp -R seed/arc "$w/arc"
-  run main 700
-  [ -d "$w/data-main/Engine/Default/Local Storage" ] && cp -R "$w/data-main/Engine/Default/Local Storage" "$w/arc/User Data/Default/Local Storage"
+  cp -R seed/main "$w/data-mac"; cp -R seed/movein "$w/data-movein"; cp -R seed/arc "$w/arc"
+  run mac 700
+  [ -d "$w/data-mac/Engine/Default/Local Storage" ] && cp -R "$w/data-mac/Engine/Default/Local Storage" "$w/arc/User Data/Default/Local Storage"
   [ -z "$only" ] && run movein 90
   for p in "results/$v"/*.png; do [ -f "$p" ] && sips -s format jpeg -s formatOptions 65 --resampleWidth 1280 "$p" --out "${p%.png}.jpg" >/dev/null 2>&1 && rm -f "$p"; done
+  tidy
   touch "results/$v/done"
+  echo "  $(cat "results/$v"/*.log | grep -c 'CHECK ok') checks passed, $(cat "results/$v"/*.log | grep -c 'CHECK BAD') didn't."
   say "Version $v is done. Waiting for the next one. Close this window to stop."
 done
 say "That's all for now."
