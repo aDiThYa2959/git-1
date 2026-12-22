@@ -60,7 +60,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     goBack: (t) => { t.at--; const u = t.history[t.at]; t.history.length = t.at + 1; t.at--; go(t, u); },
     reload: (t) => { t.reloads = (t.reloads || 0) + 1; go(t, t.url); }, reloadIgnoringCache: (t) => go(t, t.url), stop() {}, goForward() {},
     focus: (t) => { D.focused = t.id; later(() => engineEvent('focus', { tab: t.id })); },
-    closeNow: (t) => { D.tabs.delete(t.id); }, close: (t) => { D.tabs.delete(t.id); },
+    closeNow: (t) => gone(t), close: (t) => gone(t),
     noteShown: (t, a) => { t.shown = a.shown; },
     setMuted: (t, a) => { t.muted = a.muted; engineEvent('audio', { tab: t.id, audible: !!t.audible, muted: t.muted }); },
     setZoom: (t, a) => { t.zoom = a.factor; },
@@ -72,12 +72,21 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     find: (t, a) => { t.find = a; later(() => engineEvent('findMatches', { tab: t.id, count: 4, active: 1, final: true })); }, stopFinding() {}, executeChromeCommand: (t, a) => { t.command = a.command; return true; },
     exitPictureInPicture() {}, showDevTools: (t) => later(() => engineEvent('devToolsChanged', { tab: t.id, open: true })), closeDevTools() {},
   };
+  // When a profile's last tab in a window closes, the engine takes that part of the window apart. Until it has, it takes no new tab there.
+  D.busy = new Set();
+  const clears = (window, profile) => {
+    if ([...D.tabs.values()].some(t => t.window === window && t.profile === profile)) return;
+    const key = `${window}/${profile}`;
+    D.busy.add(key);
+    later(() => { D.busy.delete(key); engineEvent('canTakeTabs', { window }); }, 3);
+  };
+  const gone = (t) => { D.tabs.delete(t.id); clears(t.window, t.profile); };
   const engine = {
     tab: (a) => { const t = D.tabs.get(a.tab); if (!t) return null; if (!tabOps[a.op]) throw new Error('no tab op ' + a.op); return tabOps[a.op](t, a); },
     window: (a) => {
-      if (a.op === 'openTab') { const t = newTab(a.url, a.profile, a.window); engineEvent('tabInserted', { window: a.window, tab: t.id, opener: 0, disposition: 'background_tab' }); go(t, a.url); return t.id; }
+      if (a.op === 'openTab') { if (D.busy.has(`${a.window}/${a.profile}`)) { D.refused = (D.refused || 0) + 1; return 0; } const t = newTab(a.url, a.profile, a.window); engineEvent('tabInserted', { window: a.window, tab: t.id, opener: 0, disposition: 'background_tab' }); go(t, a.url); return t.id; }
       if (a.op === 'activateTab') { D.active = a.tab; return null; }
-      if (a.op === 'adoptTab') { const t = D.tabs.get(a.tab); if (t) t.window = a.window; return 'adopted'; }
+      if (a.op === 'adoptTab') { const t = D.tabs.get(a.tab); if (!t) return 0; if (D.busy.has(`${a.window}/${t.profile}`)) return 2; const from = t.window; t.window = a.window; clears(from, t.profile); return 1; }
       if (['close', 'setActedFullScreen', 'setActiveProfile', 'prepareProfile'].includes(a.op)) return null;
       throw new Error('no window op ' + a.op);
     },
@@ -85,7 +94,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     engine: (a) => { (D.engineCalls = D.engineCalls || []).push(a); if (a.op === 'setPageScript') D.pageScript = a.script; return null; },
   };
   const engineLater = {
-    engine: async (a) => { if (a.op === 'loadProfile') { await new Promise(r => later(r, 2)); if (!profiles.has(a.directory)) profiles.set(a.directory, ++lastProfile); return { profile: profiles.get(a.directory) }; } throw new Error('no engine request ' + a.op); },
+    engine: async (a) => { if (a.op === 'loadProfile') { await new Promise(r => later(r, 2)); if (D.broken && D.broken === a.directory) throw new Error('broken on purpose'); if (!profiles.has(a.directory)) profiles.set(a.directory, ++lastProfile); return { profile: profiles.get(a.directory) }; } throw new Error('no engine request ' + a.op); },
     profile: async (a) => { if (a.op === 'offTheRecord') { profiles.set('otr', ++lastProfile); return { profile: lastProfile }; } if (a.op === 'clearBrowsingData') { D.cleared = a; return {}; } throw new Error('no profile request ' + a.op); },
     tab: async (a) => {
       const t = D.tabs.get(a.tab);

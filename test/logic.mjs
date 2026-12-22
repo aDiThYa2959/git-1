@@ -39,6 +39,28 @@ const tests = {
     D.t.runCommand('close-tab');
     ok(D.t.store().state.spaces[1].today.length === n && D.t.store().state.archive[0].url === 'https://new.example.com/', 'closed tab is in the archive');
   },
+  async 'closing the only open page of a profile'(D) {
+    D.t.store().state.spaces[1].today.push(tab('w2', 'https://second.example.com/'));
+    D.act({ type: 'switch-space', id: 's2' });
+    await D.wait(() => D.t.views.get('w1').webContents.tab);
+    await D.settle();
+    const before = D.refused || 0;
+    D.t.runCommand('close-tab');
+    ok(D.t.activeItem().id === 'w2' && D.refused === before + 1, 'the engine takes no new tab at that moment');
+    await D.wait(() => D.t.views.get('w2').webContents.tab);
+    await D.wait(() => D.t.views.get('w2').webContents.getTitle() === 'Title of second.example.com');
+    await D.wait(() => D.tabs.get(D.t.views.get('w2').webContents.tab).shown); // and it's on screen
+  },
+  async 'a profile that will not load'(D) {
+    D.broken = 'drift-work';
+    D.act({ type: 'switch-space', id: 's2' });
+    await D.wait(() => D.t.views.get('w1') && D.t.views.get('w1').webContents.errorUrl);
+    ok(D.t.views.get('w1').webContents.errorUrl.includes('work.example.com'), 'the error screen names the page');
+    D.broken = '';
+    D.t.views.get('w1').webContents.loadURL('https://work.example.com/').catch(() => {});
+    await D.wait(() => D.t.views.get('w1').webContents.tab);
+    D.errors.length = 0;
+  },
   async 'links that open tabs'(D) {
     const from = D.t.views.get('t1').webContents.tab;
     const page = (url, disposition) => { const t = D.newTab('', 1, 1); t.url = url; t.title = 'Opened'; D.engineEvent('tabInserted', { window: 1, tab: t.id, opener: from, disposition }); return t; };

@@ -70,6 +70,15 @@ class UiContents extends Contents {
 const pages = { // what differs between Chromium and WebKit, by name
   goBack: 'goBack', goForward: 'goForward', reload: 'reload', reloadIgnoringCache: 'reloadIgnoringCache', stop: 'stop',
 };
+// Right after a profile's last tab has closed, the engine clears its window away and takes no new tab
+// of that profile for a moment. It says when it does again.
+const roomFor = new Set();
+on('engine.canTakeTabs', () => { for (const go of [...roomFor]) go(); });
+const whenRoom = () => new Promise((resolve) => {
+  const go = () => { roomFor.delete(go); clearTimeout(timer); resolve(); };
+  const timer = setTimeout(go, 100);
+  roomFor.add(go);
+});
 // Reasons to keep a page awake that don't count when it isn't on screen (the engine's
 // CannotDiscardReason): it may send notifications, it's the front tab of a hidden window, it's
 // pinned, it changes its own title or icon.
@@ -128,17 +137,32 @@ class TabContents extends Contents {
   _settle(error) { for (const w of this.waiting.splice(0)) { if (error) w.reject(error); else w.resolve(); } }
   _start() {
     if (this.tab || this.web || this.gone || !this.want) return;
-    if (!this.session.alive()) { this.session.load().then(() => this._start(), (e) => this._settle(e)); return; }
+    if (!this.session.alive()) { this.session.load().then(() => this._start(), (e) => this._failed(e)); return; }
     const wait = hooks.beforePages && hooks.beforePages(this.session);
     if (wait) { wait.then(() => this._start()); return; }
-    const { url } = this.want;
-    this.want = null;
-    TabContents.making++;
-    let tab = 0;
     const home = this.window || mainWindow.engine;
-    try { tab = call('window', { window: home, op: 'openTab', url, profile: this.session.profile, foreground: false }); } finally { TabContents.making--; }
-    if (!tab) { this._settle(new Error('the tab could not be opened')); return; }
+    let tab = 0;
+    let why = new Error('the engine took no new tab');
+    TabContents.making++;
+    try { tab = call('window', { window: home, op: 'openTab', url: this.want.url, profile: this.session.profile, foreground: false }); } catch (e) { why = e; } finally { TabContents.making--; }
+    if (!tab) {
+      this.since = this.since || Date.now();
+      if (Date.now() - this.since < 6000) whenRoom().then(() => this._start()); else this._failed(why);
+      return;
+    }
+    this.want = null;
+    this.since = 0;
     this.adopt(tab, home);
+  }
+  // It couldn't even be started: shown like any page that doesn't open, with Try Again.
+  _failed(error) {
+    const url = this.want ? this.want.url : this.s.url;
+    this.want = null;
+    this.since = 0;
+    this.failing = url;
+    this._settle(error);
+    console.error('A page could not be started:', error && error.message);
+    this.emit('did-fail-load', evt(), -2, 'ERR_FAILED', url, true);
   }
   // Takes over a tab the engine already has.
   adopt(tab, home) {
@@ -349,16 +373,20 @@ on('engine.tabInserted', (e) => {
   hooks.pageOpened(opener, c, { disposition: e.disposition, tab: e.tab, url: info.url || '' });
 });
 let adopting = 0;
-// Moves a tab between the main window and a small one, still running.
+const ADOPTED = 1; // what the engine answers; 0 = refused
+const BUSY = 2;
+// Moves a tab between the main window and a small one, still running. True, or a promise of it.
 function moveTab(c, engineWindow) {
   if (!c.tab) { c.window = engineWindow; return true; }
   adopting++;
-  try {
-    const r = call('window', { window: engineWindow, op: 'adoptTab', tab: c.tab });
-    if (r === false || r === 'refused') return false;
-    c.window = engineWindow;
-    return true;
-  } finally { adopting--; }
+  let r;
+  try { r = call('window', { window: engineWindow, op: 'adoptTab', tab: c.tab }); } finally { adopting--; }
+  if (r === BUSY) return whenRoom().then(() => (c.gone ? false : moveTab(c, engineWindow))).then((moved) => { if (moved && c.shown) c._show(); return moved; });
+  const url = c.s.url;
+  if (r !== ADOPTED) c._dropTab(); // then it's loaded again there
+  c.window = engineWindow;
+  if (r !== ADOPTED) c.loadURL(url).catch(() => {});
+  return true;
 }
 
 // ---------------------------------------------------------------- what happens in a WebKit page
@@ -386,4 +414,4 @@ on('web', (e) => {
 // The error screen over a page: its buttons, and Try Again.
 on('cover.go', (e) => { const c = byPage.get(e.page); if (c && !c.gone && /^https?:/i.test(e.url)) c.loadURL(e.url).catch(() => {}); });
 
-module.exports = { UiContents, TabContents, Contents, hooks, byUi, byPage, byTab, mainWindow, moveTab, evt, setSessionOf: (fn) => { sessionOf = fn; }, evaluate };
+module.exports = { UiContents, TabContents, Contents, hooks, byUi, byPage, byTab, mainWindow, moveTab, whenRoom, evt, setSessionOf: (fn) => { sessionOf = fn; }, evaluate };

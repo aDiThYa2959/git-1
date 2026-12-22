@@ -2,6 +2,7 @@
 // the cloud Mac can use Drift the way a person does.
 #import "drift.h"
 #include <dlfcn.h>
+#include <objc/runtime.h>
 
 static NSEventModifierFlags Mods(NSString *s) {
   NSEventModifierFlags f = 0;
@@ -11,11 +12,22 @@ static NSEventModifierFlags Mods(NSString *s) {
   if ([s containsString:@"shift"]) f |= NSEventModifierFlagShift;
   return f;
 }
+// Someone may be using the Mac meanwhile, with Drift behind their own windows. A first click there
+// normally only brings a window to the front; in a test it counts.
+static void ClicksCountBehindOtherWindows(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    const char *types = method_getTypeEncoding(class_getInstanceMethod(NSView.class, @selector(acceptsFirstMouse:)));
+    for (NSString *name in @[ @"RenderWidgetHostViewCocoa", @"WKWebView" ])
+      if (Class c = NSClassFromString(name)) class_replaceMethod(c, @selector(acceptsFirstMouse:), imp_implementationWithBlock(^BOOL(id view, NSEvent *e) { return YES; }), types);
+  });
+}
 static NSPoint At(DriftWindow *w, Args *a) { return [w.root convertPoint:NSMakePoint([a num:@"x"], [a num:@"y"]) toView:nil]; }
 
 void InstallTestOps(void) {
   auto o = Ops();
   o[@"test.click"] = ^id(Args *a) {
+    ClicksCountBehindOtherWindows();
     DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
     NSPoint p = At(w, a);
     NSEventModifierFlags f = Mods([a str:@"mods"]);

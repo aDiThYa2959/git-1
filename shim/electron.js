@@ -3,7 +3,7 @@
 // and the Chromium engine. There is no Electron in this version of Drift.
 const EventEmitter = require('./events');
 const { call, start, on, answer } = globalThis.__driftHost;
-const { UiContents, TabContents, hooks, byUi, byPage, mainWindow, moveTab, evt, setSessionOf, evaluate } = require('./contents');
+const { UiContents, TabContents, hooks, byUi, byPage, mainWindow, moveTab, whenRoom, evt, setSessionOf, evaluate } = require('./contents');
 const info = globalThis.__driftInfo;
 
 // ---------------------------------------------------------------- app
@@ -463,5 +463,5 @@ module.exports = {
   app, BrowserWindow, WebContentsView, ipcMain, Menu, session, shell, clipboard, dialog, net, screen, powerMonitor, systemPreferences,
   desktopCapturer: null, nativeTheme, nativeImage, safeStorage, webContents, components: undefined,
   // Only in this version: the engine's own doors.
-  engine: { hooks, TabContents, Session, windows, moveTab, call, start, on, answer, evaluate, op: (op, args) => call('engine', { op, ...args }), oldKey: () => keyFor() },
+  engine: { hooks, TabContents, Session, windows, moveTab, whenRoom, call, start, on, answer, evaluate, op: (op, args) => call('engine', { op, ...args }), oldKey: () => keyFor() },
 };

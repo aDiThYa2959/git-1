@@ -926,8 +926,8 @@ function keepMini(m) {
   try { m.win.contentView.removeChildView(m.view); } catch { /* window gone */ }
   if (store.space(m.spaceId)) S().activeSpaceId = m.spaceId;
   adoptView(m.tab, m.view);
-  engine.moveTab(m.view.webContents, win.engine); // first: closing a window closes the pages in it
-  m.win.destroy();
+  const moved = engine.moveTab(m.view.webContents, win.engine); // first: closing a window closes the pages in it
+  if (moved === true) m.win.destroy(); else moved.then(() => m.win.destroy());
   win.show();
   win.focus();
   selectTab(m.tab.id);
@@ -2585,8 +2585,14 @@ function makeBlocker() {
   blocker = blocker || new Blocker({
     folder: path.join(process.resourcesPath, 'ublock'),
     open: async (s, url) => { // an engine tab that is never shown
-      engine.TabContents.making++;
-      try { return engine.call('window', { window: win.engine, op: 'openTab', url, profile: s.profile, foreground: false }); } finally { engine.TabContents.making--; }
+      for (let i = 0; ; i++) {
+        engine.TabContents.making++;
+        let tab = 0;
+        try { tab = engine.call('window', { window: win.engine, op: 'openTab', url, profile: s.profile, foreground: false }); } finally { engine.TabContents.making--; }
+        if (tab) return tab;
+        if (i > 20) throw new Error('the engine took no new tab');
+        await engine.whenRoom();
+      }
     },
     close: (tab) => { engine.call('tab', { tab, op: 'closeNow' }); },
     evaluate: async (tab, code) => {

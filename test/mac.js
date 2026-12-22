@@ -126,6 +126,10 @@
     const c = await until(() => wc() && wc().getTitle() === 'Form' && wc(), 'the other space’s page', 20000);
     ok(!!c, 'other profile works');
     await sleep(900); await shot('04-space2');
+    // The only open page of a profile is closed, and the next one hasn't been loaded yet.
+    D.space().today.push({ id: 'w-next', type: 'tab', url: 'http://localhost:8765/links.html', title: 'Links', lastActive: Date.now() });
+    await key('w', 'cmd');
+    ok(!!(await until(() => D.activeItem() && D.activeItem().id === 'w-next' && wc() && wc().tab && wc().getTitle() === 'Links', 'the next tab', 8000)), 'closing the only open page opens the next one');
   });
   await step('saving and filling a password', async () => {
     D.switchSpace('s1');
