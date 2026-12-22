@@ -26,11 +26,6 @@ static uint64_t Number(ArdiaBridgeStatus (*fn)(uint64_t, const char *, char **),
 }
 
 static void Started() {
-  char *out = nullptr;
-  ardia_bridge_engine_call("{\"op\":\"defaultProfile\"}", &out);
-  fprintf(stderr, "OUT profile %s\n", out);
-  gProfile = [[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:out length:strlen(out)] options:0 error:nil][@"value"] unsignedLongLongValue];
-  ardia_bridge_free(out);
   fprintf(stderr, "OUT window create %d\n", ardia_bridge_window_create(100, 100, 1200, 760, &gWindow));
   void *w = nullptr, *h = nullptr;
   ardia_bridge_window_object(gWindow, 0, &w);
@@ -69,13 +64,19 @@ int main(int argc, const char **argv) {
     host.size = sizeof host;
     host.event = [](void *, const char *json) {
       fprintf(stderr, "EVENT %.400s\n", json);
-      if (strstr(json, "\"event\":\"started\"")) dispatch_async(dispatch_get_main_queue(), ^{ Started(); });
+      if (strstr(json, "\"event\":\"started\"")) dispatch_async(dispatch_get_main_queue(), ^{ fprintf(stderr, "OUT load %d\n", ardia_bridge_engine_async("{\"op\":\"loadProfile\",\"directory\":\"Default\"}", 1)); });
     };
     host.decide = [](void *, const char *json) -> int32_t { return -1; };
     host.new_window = [](void *, uint64_t, const char *kind) -> uint64_t { fprintf(stderr, "NEWWINDOW %s\n", kind); return gWindow; };
     host.answer = [](void *, const char *json) -> char * { return nullptr; };
     host.release_answer = [](void *, char *a) { free(a); };
-    host.complete = [](void *, uint64_t r, int32_t s, const char *json, const uint8_t *, size_t) { fprintf(stderr, "COMPLETE %llu %d %s\n", r, s, json ? json : ""); };
+    host.complete = [](void *, uint64_t r, int32_t s, const char *json, const uint8_t *, size_t) { 
+      fprintf(stderr, "COMPLETE %llu %d %s\n", r, s, json ? json : "");
+      if (r == 1 && json) {
+        gProfile = [[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:json length:strlen(json)] options:0 error:nil][@"profile"] unsignedLongLongValue];
+        dispatch_async(dispatch_get_main_queue(), ^{ Started(); });
+      }
+    };
     fprintf(stderr, "OUT install %d\n", ardia_bridge_install(&host));
     std::vector<std::string> args = {argv[0], "--no-first-run", "--no-default-browser-check", "--profile-directory=Default", "--disable-features=EnableHangWatcher,MacAppCodeSignClone"};
     for (int i = 1; i < argc; i++) args.push_back(argv[i]);

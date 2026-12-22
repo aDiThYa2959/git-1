@@ -31,4 +31,6 @@ kill $pid 2>/dev/null || true; sleep 2
 grep -E "^OUT|^NEWWINDOW" results/probe.log | cut -c1-300 || true
 echo "--- events"; grep -E "^EVENT" results/probe.log | cut -c1-200 | head -40 || true
 echo "--- other"; grep -vE "^OUT|^EVENT|^COMPLETE" results/probe.log | cut -c1-220 | head -40 || true
+grep -E "^COMPLETE" results/probe.log | cut -c1-300 | head -10 || true
+bash scripts/show.sh screen results/screen.png
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head; cp ~/Library/Logs/DiagnosticReports/Probe* results/ 2>/dev/null || true
