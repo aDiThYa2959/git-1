@@ -86,8 +86,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   flex-direction: column;
   padding: 6px 4px 8px 8px;
   overflow: hidden;
-  /* Not a window-drag area: macOS doesn't deliver trackpad swipes to drag areas. */
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag; /* its empty parts move the window */
 }
 #sidebar > * { flex-shrink: 0; }
 #sidebar > #scroll { flex-shrink: 1; }

@@ -34,7 +34,7 @@
 
   // Dragging the window by its empty areas (`--app-region: drag` in the styles), and the
   // double-click that zooms it.
-  const draggable = (e) => e.button === 0 && e.target instanceof Element && getComputedStyle(e.target).getPropertyValue('--app-region').trim() === 'drag' && !e.target.closest('input, textarea, button, a, [draggable=true]');
+  const draggable = (e) => e.button === 0 && e.target instanceof Element && getComputedStyle(e.target).getPropertyValue('--app-region').trim() === 'drag' && !e.target.closest('input, textarea, button, a, [draggable=true], [data-id], [data-space], [contenteditable]');
   document.addEventListener('mousedown', (e) => { if (e.detail === 1 && draggable(e)) send('window-drag'); });
   document.addEventListener('dblclick', (e) => { if (draggable(e)) send('window-zoom'); });
 })();

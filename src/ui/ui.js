@@ -697,21 +697,34 @@ function swipeEnded() {
   const a = swipe.end(w);
   if (a && a.commit) goBySwipe(a.dir, a.speed, w); else if (a && a.cancel) springBack();
 }
-// Listening on the whole window's own area, so swipes that start on the sidebar's edge count too.
-$('#app').addEventListener('wheel', (e) => {
-  if (!state || editing || dragging || state.spaces.length < 2) return;
-  const w = swipeWorld();
-  const a = swipe.feed(e.deltaX, e.deltaY, e.timeStamp, w);
-  clearTimeout(swipeTimer);
-  // Nothing for a moment means the fingers are done. One more turn of the queue first, in case
-  // this page was busy and more movement is already waiting.
-  swipeTimer = setTimeout(() => { swipeTimer = setTimeout(swipeEnded, 0); }, 110);
-  if (!a) return; // scrolling up or down: leave it alone
-  e.preventDefault();
+function follow(a, w) {
   sw = true;
   if (a.begin) caught = stopSlide();
   if (a.commit) goBySwipe(a.dir, a.speed, w);
   else if (a.move) dragSpaces((w.can(Math.sign(a.x)) ? -a.x : rubber(-a.x)) + caught * Math.max(0, 1 - Math.abs(a.x) / 80));
+}
+const canSwipe = () => state && !editing && !dragging && state.spaces.length > 1;
+// macOS says exactly when fingers touch the trackpad, move and lift (native/window.mm), so a
+// swipe can't be mistaken for leftover momentum, and letting go is noticed at once.
+drift.onSwipe(({ phase, dx, t }) => {
+  if (!canSwipe()) return;
+  clearTimeout(swipeTimer);
+  if (phase === 'began') { swipe.reset(); return; }
+  const w = swipeWorld();
+  if (phase === 'moved') { const a = swipe.feed(-dx, 0, t * 1000, w); if (a) follow(a, w); } else swipeEnded();
+});
+// A mouse with a sideways wheel has no fingers to report. Its movement is read from the scrolling.
+$('#app').addEventListener('wheel', (e) => {
+  if (!canSwipe()) return;
+  const w = swipeWorld();
+  const a = swipe.feed(e.deltaX, e.deltaY, e.timeStamp, w);
+  clearTimeout(swipeTimer);
+  // Nothing for a moment means it's over. One more turn of the queue first, in case this page was
+  // busy and more movement is already waiting.
+  swipeTimer = setTimeout(() => { swipeTimer = setTimeout(swipeEnded, 0); }, 110);
+  if (!a) return; // scrolling up or down: leave it alone
+  e.preventDefault();
+  follow(a, w);
 }, { passive: false });
 $('#traffic').onclick = (e) => { const b = e.target.closest('[data-win]'); if (b) dispatch('window', { op: b.dataset.win }); };
 

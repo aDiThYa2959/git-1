@@ -23,12 +23,16 @@ await build({
 });
 
 // The interface, unchanged but for one thing: WebKit doesn't know which areas drag the window, so
-// each -webkit-app-region gets a twin that ui-bridge.js can read.
+// each -webkit-app-region becomes a property that ui-bridge.js can read (and it wants its own prefix on
+// user-select).
 fs.mkdirSync(path.join(out, 'ui'));
 for (const f of fs.readdirSync(path.join(root, 'src', 'ui'))) {
   let text = fs.readFileSync(path.join(root, 'src', 'ui', f), 'utf8');
-  if (/\.(css|html)$/.test(f)) text = text.replace(/-webkit-app-region:\s*(no-drag|drag)/g, '--app-region: $1');
+  if (/\.(css|html)$/.test(f)) {
+    text = text.replace(/-webkit-app-region:\s*(no-drag|drag)/g, '--app-region: $1');
+    text = text.replace(/(-webkit-user-select:[^;}]*;\s*)?(?<!-)user-select:\s*(\w+)/g, '-webkit-user-select: $2; user-select: $2');
+  }
   fs.writeFileSync(path.join(out, 'ui', f), text);
 }
-for (const f of ['page.js', 'ui-bridge.js']) fs.copyFileSync(path.join(root, 'src', f), path.join(out, f));
+for (const f of ['page.js', 'ui-bridge.js', 'check.js']) fs.copyFileSync(path.join(root, 'src', f), path.join(out, f));
 console.log('logic and interface built:', (fs.statSync(path.join(out, 'core.js')).size / 1024).toFixed(0) + ' KB');

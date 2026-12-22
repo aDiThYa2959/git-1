@@ -105,7 +105,7 @@ static void Heard(void *, const char *json) {
     if ([name isEqual:@"willShutDown"]) Tell(@"app.quitting", nil);
     if ([name isEqual:@"menuCommand"] && [e[@"command"] isEqual:@"terminateRequested"]) { // ⌘Q, the Dock, logging out
       Tell(@"app.quitting", nil);
-      ardia_bridge_answer_terminate(true, [e[@"arg"][@"asked"] unsignedLongLongValue]);
+      ardia_bridge_answer_terminate(true, strtoull([e[@"arg"] description].UTF8String, NULL, 10));
       return;
     }
     if (!gReady) { if ([name isEqual:@"openUrls"]) { if (!gEarly) gEarly = [NSMutableArray array]; [gEarly addObject:e]; } return; }
