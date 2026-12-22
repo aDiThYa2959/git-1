@@ -23,10 +23,21 @@ static void ClicksCountBehindOtherWindows(void) {
   });
 }
 // On your own Mac the test keeps out of your way: your pointer goes through its windows to whatever
-// lies under them, so you can't hit it by accident, and it can't get in between.
+// lies under them, so you can't hit it by accident, and it can't get in between. And its pages go on
+// as if they were in sight when your own windows cover them (the engine is told in main.mm).
 static void HandsOff(void) {
   if (!getenv("DRIFT_OWN_MAC")) return;
-  for (NSWindow *w in NSApp.windows) w.ignoresMouseEvents = YES;
+  for (NSWindow *w in NSApp.windows) {
+    w.ignoresMouseEvents = YES;
+    NSMutableArray *todo = [NSMutableArray arrayWithObjects:w.contentView, nil];
+    while (todo.count) {
+      NSView *v = todo.lastObject;
+      [todo removeLastObject];
+      [todo addObjectsFromArray:v.subviews];
+      SEL s = NSSelectorFromString(@"_setWindowOcclusionDetectionEnabled:");
+      if ([v isKindOfClass:WKWebView.class] && [v respondsToSelector:s]) { void (*f)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))[v methodForSelector:s]; f(v, s, NO); }
+    }
+  }
 }
 static NSPoint At(DriftWindow *w, Args *a) { return [w.root convertPoint:NSMakePoint([a num:@"x"], [a num:@"y"]) toView:nil]; }
 
@@ -123,6 +134,7 @@ void InstallTestOps(void) {
     [all removeObject:@0];
     return all.allObjects;
   };
+  o[@"test.handsoff"] = ^id(Args *a) { HandsOff(); return nil; };
   o[@"test.panels"] = ^id(Args *a) { // the Mac's own Save and Open panels that are up now
     NSMutableArray *out = [NSMutableArray array];
     for (NSWindow *w in NSApp.windows) if (w.visible && [w isKindOfClass:NSSavePanel.class]) [out addObject:@{ @"kind" : w.className, @"name" : ((NSSavePanel *)w).nameFieldStringValue ?: @"", @"folder" : ((NSSavePanel *)w).directoryURL.path ?: @"" }];

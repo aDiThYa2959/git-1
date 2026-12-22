@@ -22,6 +22,7 @@
   const only = env.DRIFT_ONLY ? env.DRIFT_ONLY.split(',') : null;
   const step = async (name, fn, limit = 50000) => { // a step that hangs doesn't keep the others from running
     if (only && !only.some(x => name.includes(x))) return;
+    H.call('test.handsoff', {});
     say(`--- ${name}`); lag = 0; if (own && D.win()) { D.win().focus(); await sleep(150); }
     try { await Promise.race([fn(), sleep(limit).then(() => { throw new Error(`not finished after ${limit / 1000} s`); })]); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); await sleep(700); }
     if (lag) say(`    longest pause ${lag} ms`);
@@ -30,7 +31,7 @@
   H.answer('test.dialog', (a) => { const r = answers.shift(); say(`DIALOG ${a.message} [${a.buttons.join(' | ')}] → ${r === undefined ? 'cancel' : r}`); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
   const wc = () => D.activeWC();
   const js = (code) => wc().executeJavaScript(code);
-  const open = async (url, title) => { D.openTab(url); return until(() => wc() && (wc().tab || wc().web) && !wc().isLoading() && (!title || wc().getTitle() === title) && wc(), 'opening ' + url, 25000); };
+  const open = async (url, title) => { D.openTab(url); H.call('test.handsoff', {}); return until(() => wc() && (wc().tab || wc().web) && !wc().isLoading() && (!title || wc().getTitle() === title) && wc(), 'opening ' + url, 25000); };
   const pane = () => D.views.get(D.space().activeTabId).getBounds();
   const click = async (sel, more = {}) => { const r = await js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); const b = pane(); H.call('test.click', { win: win(), x: b.x + r.x, y: b.y + r.y, ...more }); await sleep(150); };
   const type = async (text) => { H.call('test.key', { win: win(), text }); await sleep(120 + text.length * 12); };
@@ -352,9 +353,13 @@
   await step('a protected film', async () => { // Bitmovin's public test of copy protection
     answers.push('Use Safari');
     await open('https://bitmovin.com/demos/drm');
+    await sleep(4000);
+    const start = () => js('(() => { const v = [...document.querySelectorAll("video")].sort((a, b) => b.clientWidth - a.clientWidth)[0]; if (v) { v.scrollIntoView({ block: "center" }); v.play().catch(() => {}); } return !!v; })()');
+    await start(); await sleep(1500); await shot('16-before');
     const moved = await until(() => wc() && wc().web, 'Drift to offer Safari’s engine', 25000);
     ok(!!moved, 'Drift offers Safari’s engine');
     answers.length = 0;
+    await until(() => !wc().isLoading(), 'the page there', 20000); await sleep(3000); await start();
     const film = () => js('(() => { const v = [...document.querySelectorAll("video")].sort((a, b) => b.clientWidth - a.clientWidth)[0]; return v ? { t: v.currentTime, paused: v.paused, size: v.videoWidth + "x" + v.videoHeight, keys: !!(v.mediaKeys || v.webkitKeys), error: v.error && v.error.message } : null; })()');
     const v = await until(async () => { const x = await film(); return x && x.t > 1 && x; }, 'the film to play', 30000);
     ok(!!v, 'and it plays there: ' + JSON.stringify(v || await film()));

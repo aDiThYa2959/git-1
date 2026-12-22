@@ -288,6 +288,7 @@ int main(int argc, const char **argv) {
       [@"--disable-features=" stringByAppendingString:off], [@"--enable-features=" stringByAppendingString:on],
     ] mutableCopy];
     if (gTest) [args addObject:@"--use-mock-keychain"];
+    if (gTest && getenv("DRIFT_OWN_MAC")) [args addObject:@"--disable-backgrounding-occluded-windows"]; // your windows may lie over the test's
     [args addObjectsFromArray:extra];
     std::vector<std::string> kept;
     for (NSString *a in args) kept.push_back(a.UTF8String);
