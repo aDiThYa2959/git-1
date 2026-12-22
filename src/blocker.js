@@ -1,0 +1,46 @@
+'use strict';
+// Ads and trackers are blocked by uBlock Origin, built into Drift. It decides what to block; Drift
+// only tells it which sites to leave alone. That goes through one of uBlock's own (empty) pages,
+// opened out of sight for a moment, because an extension listens to nobody else.
+const OFF = '/^(?:drift-blocking-off|)/'; // matches every address: blocking switched off
+
+class Blocker {
+  constructor({ folder, open, close, evaluate }) { this.folder = folder; this.open = open; this.close = close; this.evaluate = evaluate; this.loaded = new Map(); }
+
+  // Loads it into a profile. `want` = { on, sites }: whether it's on, and sites to leave alone.
+  async add(session, want) {
+    await session.ready;
+    if (!this.loaded.has(session)) this.loaded.set(session, Promise.resolve(session.op('loadComponentExtension', { path: this.folder })));
+    const id = await this.loaded.get(session);
+    if (!id) throw new Error('uBlock Origin did not load');
+    return this.tell(session, want);
+  }
+
+  async tell(session, want) {
+    const id = await this.loaded.get(session);
+    if (!id) return false;
+    const list = [...want.sites, ...(want.on ? [] : [OFF])];
+    const page = await this.open(session, `chrome-extension://${id}/blank.html`);
+    try {
+      const r = await this.evaluate(page, `(async () => {
+        const until = Date.now() + 30000;
+        let ub;
+        while (!(ub = chrome.extension.getBackgroundPage()?.µBlock)?.readyToFilter) {
+          if (Date.now() > until) throw new Error('uBlock Origin never started');
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const want = [...new Set([...ub.defaultTrustedSiteDirectives, ...${JSON.stringify(list)}])];
+        const now = [...ub.trustedSites.toLines()];
+        const same = JSON.stringify(now.sort()) === JSON.stringify([...want].sort());
+        if (!same) {
+          ub.trustedSites.fromText(want.join('\\n'));
+          ub.saveWhitelist();
+          await new Promise((r) => chrome.webRequest.handlerBehaviorChanged(r));
+        }
+        return { ok: true, changed: !same };
+      })()`);
+      return r && r.ok ? r : false;
+    } finally { this.close(page); }
+  }
+}
+module.exports = { Blocker, OFF };

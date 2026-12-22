@@ -1,0 +1,222 @@
+// Drift's logic against a stand-in engine: spaces, tabs, sleep, previews, passwords, blocker…
+import { startDrift } from './fake-host.mjs';
+let failed = 0;
+const ok = (v, what) => { if (v) return; failed++; console.log('  ✗ ' + what); };
+const tab = (id, url, more = {}) => ({ id, type: 'tab', url, title: url, lastActive: Date.now(), ...more });
+const base = () => ({
+  spaces: [
+    { id: 's1', name: 'Personal', icon: '🏠', color: '#8a7be0', profile: 'Default', pinned: [tab('p1', 'https://mail.example.com/', { homeUrl: 'https://mail.example.com/' })], today: [tab('t1', 'https://one.example.com/'), tab('t2', 'https://two.example.com/')], activeTabId: 't1' },
+    { id: 's2', name: 'Work', icon: '💼', color: '#e07b8a', profile: 'Work', pinned: [], today: [tab('w1', 'https://work.example.com/')], activeTabId: 'w1' },
+  ],
+  activeSpaceId: 's1', favorites: [tab('f1', 'https://fav.example.com/')], archive: [], settings: { adblock: true }, movedIn: 1,
+});
+const tests = {
+  async 'opens the last tab of the space'(D) {
+    const t = [...D.tabs.values()].filter(x => !x.url.startsWith('chrome-extension'));
+    ok(t.length === 1 && t[0].url === 'https://one.example.com/', 'only the visible tab is loaded: ' + t.map(x => x.url));
+    ok(t[0] && t[0].shown, 'and it is shown');
+    const w = [...D.windows.values()][0];
+    ok(w.visible && w.order.length === 1, 'the window is up with one page');
+    const p = D.views.get(w.order[0]);
+    ok(p.frame.join() === '260,8,1092,844' && p.radius === 10, 'page is beside the sidebar: ' + p.frame + ' r' + p.radius);
+    ok(D.t.store().find('t1').item.title === 'Title of one.example.com', 'title arrived');
+  },
+  async 'tabs, spaces and profiles'(D) {
+    D.act({ type: 'select', id: 't2' });
+    await D.wait(() => D.t.attached.has('t2') && !D.t.attached.has('t1'));
+    const [a, b] = ['t1', 't2'].map(i => D.t.views.get(i).webContents.tab);
+    ok(D.tabs.get(b).shown && !D.tabs.get(a).shown, 'the old page is told it is hidden');
+    D.act({ type: 'switch-space', id: 's2' });
+    await D.wait(() => D.t.attached.has('w1') && D.t.views.get('w1').webContents.tab);
+    ok(D.tabs.get(D.t.views.get('w1').webContents.tab).profile !== D.tabs.get(b).profile, 'the other space uses its own profile');
+    D.t.runCommand('new-tab');
+    await D.settle();
+    ok(D.views.get(D.t.palette().view).sent.some(m => m.channel === 'palette:open'), 'command bar opened');
+    const n = D.t.store().state.spaces[1].today.length;
+    D.t.paletteSubmit({ mode: 'new', result: { kind: 'url', url: 'https://new.example.com/' } });
+    ok(D.t.store().state.spaces[1].today.length === n + 1 && D.t.store().state.spaces[1].today[0].url === 'https://new.example.com/', 'new tab on top');
+    await D.settle();
+    D.t.runCommand('close-tab');
+    ok(D.t.store().state.spaces[1].today.length === n && D.t.store().state.archive[0].url === 'https://new.example.com/', 'closed tab is in the archive');
+  },
+  async 'links that open tabs'(D) {
+    const from = D.t.views.get('t1').webContents.tab;
+    const page = (url, disposition) => { const t = D.newTab('', 1, 1); t.url = url; t.title = 'Opened'; D.engineEvent('tabInserted', { window: 1, tab: t.id, opener: from, disposition }); return t; };
+    const bg = page('https://bg.example.com/', 'background_tab');
+    await D.settle();
+    const today = () => D.t.store().state.spaces[0].today;
+    ok(today()[0].url === 'https://bg.example.com/' && D.t.activeItem().id === 't1', '⌘-click opens behind');
+    ok(D.t.views.get(today()[0].id).webContents.tab === bg.id, 'and is the very page the engine made');
+    page('https://fg.example.com/', 'foreground_tab');
+    await D.wait(() => D.t.activeItem().url === 'https://fg.example.com/');
+    D.act({ type: 'select', id: 't1' });
+    await D.settle();
+    page('https://peek.example.com/', 'window');
+    await D.wait(() => D.t.preview());
+    ok(D.t.preview().tab.url === 'https://peek.example.com/' && today().length === 4, '⇧-click previews');
+    const id = D.t.preview().id;
+    D.t.keepPreview();
+    await D.wait(() => D.t.activeItem().id === id);
+    ok(today().length === 5, 'kept as a tab');
+    const pop = page('https://signin.example.com/', 'popup');
+    await D.settle();
+    ok(pop.popup && today().length === 5, 'sign-in windows stay windows');
+  },
+  async 'sleep keeps the page and wakes it'(D) {
+    D.act({ type: 'select', id: 't2' });
+    await D.wait(() => D.t.attached.has('t2'));
+    const t = D.t.views.get('t1').webContents.tab;
+    D.holds.add(t);
+    ok(D.t.sleepTabs(0) === 0 && D.t.views.has('t1'), 'not while something would be lost');
+    D.holds.delete(t);
+    ok(D.t.sleepTabs(0) === 1 && !D.t.views.has('t1') && D.t.asleep.has('t1') && D.tabs.get(t).discarded, 'asleep');
+    D.act({ type: 'select', id: 't1' });
+    await D.wait(() => D.t.attached.has('t1'));
+    ok(D.t.views.get('t1').webContents.tab === t && !D.tabs.get(t).discarded && D.tabs.get(t).shown, 'the same page woke up');
+    D.act({ type: 'select', id: 't2' });
+    await D.settle();
+    D.t.sleepTabs(0);
+    D.t.closeTab('t1');
+    ok(!D.tabs.has(t) && !D.t.asleep.has('t1'), 'closing a sleeping tab frees it');
+  },
+  async 'ad blocker'(D) {
+    await D.wait(() => D.uboList && D.uboList.saved);
+    ok(D.uboList.lines.includes('netflix.com') && D.uboList.lines.includes('about-scheme'), 'streaming sites are left alone');
+    ok(![...D.tabs.values()].some(x => x.url.startsWith('chrome-extension')), 'its page is closed again');
+    D.t.toggleSiteAdblock('https://news.example.org/x');
+    await D.wait(() => D.uboList.lines.includes('example.org'));
+    D.t.runCommand('toggle-adblock');
+    await D.wait(() => D.uboList.lines.some(l => l.includes('drift-blocking-off')));
+    D.t.runCommand('toggle-adblock');
+    await D.wait(() => !D.uboList.lines.some(l => l.includes('drift-blocking-off')));
+  },
+  async 'streaming sites use Safari’s engine'(D) {
+    D.t.openTab('https://www.netflix.com/browse');
+    const id = D.t.activeItem().id;
+    await D.wait(() => D.views.get(D.t.views.get(id).view)?.web?.url === 'https://www.netflix.com/browse');
+    await D.settle();
+    ok(!D.t.views.get(id).webContents.tab, 'no Chromium tab for it');
+    ok(D.t.store().find(id).item.title.startsWith('Safari:'), 'title arrived');
+    const wc = D.t.views.get(id).webContents;
+    D.t.runCommand('theater');
+    await D.wait(() => wc.tab);
+    ok(!D.views.get(wc.page).web, 'switched to Chromium');
+    D.t.runCommand('theater');
+    await D.wait(() => D.views.get(wc.page).web);
+    ok(!wc.tab, 'and back');
+    const one = D.t.views.get('t1').webContents; // a link from an ordinary page
+    D.engineEvent('url', { tab: one.tab, url: 'https://www.primevideo.com/' });
+    await D.wait(() => one.web);
+  },
+  async 'errors, retry'(D) {
+    D.fail = (u) => u.includes('nowhere');
+    D.t.openTab('https://nowhere.example/');
+    const id = D.t.activeItem().id;
+    const wc = await D.wait(() => D.t.views.get(id)?.webContents);
+    await D.wait(() => D.views.get(wc.page).cover);
+    ok(wc.getURL().includes('/error.html') && D.t.activeItem().url === 'https://nowhere.example/', 'Drift’s own screen, address kept: ' + D.t.activeItem().url);
+    D.fail = null;
+    D.tell('cover.go', { page: wc.page, url: 'https://nowhere.example/' });
+    await D.wait(() => !D.views.get(wc.page).cover && D.t.activeItem().title.startsWith('Title of nowhere'));
+  },
+  async 'passwords'(D) {
+    D.passwords.push({ origin: 'https://one.example.com', username: 'me', password: 's3cret' });
+    D.dialogs.push('Save');
+    D.engineEvent('passwordPrompt', { tab: D.t.views.get('t1').webContents.tab, prompt: { state: 'save', origin: 'https://one.example.com/', username: 'me' } });
+    await D.wait(() => D.passwordAnswer);
+    ok(D.passwordAnswer.action === 'save' && D.asked[0].message === 'Save your password for one.example.com?', 'asked and saved');
+    await D.wait(() => D.t.loginStore().list().length === 1);
+    const r = await D.query('palette:query', 'passwords: ', D.t.palette().view);
+    ok(r.length === 1 && r[0].kind === 'password', 'listed in the command bar');
+    D.dialogs.push('Continue');
+    D.t.paletteSubmit({ result: r[0] });
+    await D.wait(() => D.clipboard === 's3cret');
+  },
+  async 'passkeys'(D) {
+    const wc = D.t.views.get('t1').webContents;
+    const say = (op, req, origin = 'https://one.example.com') => { const id = op + Math.random(); D.engineEvent('pageMessage', { tab: wc.tab, kind: 'drift-passkey', json: JSON.stringify({ id, op, req }), frame: 'F', main: true, origin }); return D.wait(() => (D.tabs.get(wc.tab).answers || []).find(a => a.data.id === id)).then(a => a.data.value); };
+    D.t.setVerify(async () => 'verified');
+    await D.settle();
+    const made = await say('create', { rpId: 'example.com', rpName: 'X', challenge: 'AAAA', user: { id: 'AQID', name: 'me', displayName: 'Me' }, algs: [-7] });
+    ok(made.ok && made.ok.attestationObject, 'made: ' + JSON.stringify(made).slice(0, 120));
+    const got = await say('get', { rpId: 'example.com', challenge: 'BBBB', allow: [] });
+    ok(got.ok && got.ok.id === made.ok.id && got.ok.signature, 'signs in');
+    const bad = await say('get', { rpId: 'example.com', challenge: 'BBBB', allow: [] }, 'https://evil.test');
+    ok(bad.error === 'SecurityError', 'another site can’t use it');
+  },
+  async 'downloads'(D) {
+    ok(D.downloadSettings && D.downloadSettings.askWhereToSave === true, 'the engine is told to ask');
+    const say = (d) => D.tell('service', { topic: 'downloads.changed', json: JSON.stringify({ profile: 'Default', download: { id: 'd1', url: 'https://x.example/a.zip', filename: 'a.zip', startTime: Date.now(), ...d } }) });
+    say({ state: 'in_progress', received: 10, total: 100 });
+    ok(D.t.downloads().summary().active === 1, 'in the list');
+    say({ state: 'complete', received: 100, total: 100, path: D.dir + '/Downloads/a.zip' });
+    ok(D.t.downloads().get('d1').state === 'completed' && D.toasts.some(t => /a\.zip/.test(t)), 'done: ' + D.toasts);
+  },
+  async 'permissions'(D) {
+    D.dialogs.push('Allow');
+    D.engineEvent('permissionRequest', { tab: D.t.views.get('t1').webContents.tab, request: { id: 'q1', origin: 'https://one.example.com/', permissions: ['camera', 'microphone'] } });
+    await D.wait(() => D.engineCalls.some(c => c.op === 'resolvePermission'));
+    const c = D.engineCalls.find(x => x.op === 'resolvePermission');
+    ok(c.result === 'allow' && c.remember && D.asked[0].message === 'one.example.com wants to use your camera and microphone', D.asked[0].message);
+  },
+  async 'window and shortcuts'(D) {
+    const w = [...D.windows.values()][0];
+    D.t.runCommand('toggle-sidebar');
+    await D.wait(() => D.views.get(w.order[0]).frame.join() === '0,0,1360,860');
+    ok(D.views.get(w.order[0]).radius === 0 && w.edge && !w.buttons, 'the page fills the window, buttons hidden, edge watched');
+    D.tell('win', { win: w.id, name: 'edge', inside: true });
+    await D.wait(() => D.views.get(w.ui).sent.some(m => m.channel === 'edge'));
+    D.t.runCommand('toggle-sidebar');
+    await D.settle();
+    ok(!w.edge && w.buttons, 'and back');
+    const cmd = 1 << 20;
+    ok(D.ask('reservedKey', { event: { key: 't', unshiftedKey: 't', modifiers: cmd } }) === true, '⌘T is Drift’s');
+    ok(D.ask('reservedKey', { event: { key: 'f', unshiftedKey: 'f', modifiers: cmd } }) === false, '⌘F is offered to the page first');
+    const item = (l, re) => l.flatMap(i => [i, ...(i.submenu ? item(i.submenu, re) : [])]).filter(i => re.test(i.label));
+    const [m] = item(D.bar, /^New Tab$/);
+    ok(m && m.accelerator === 'CmdOrCtrl+T', 'menu bar has it');
+    D.tell('menu', { id: m.id });
+    await D.wait(() => D.views.get(D.t.palette().view).sent.some(x => x.channel === 'palette:open'));
+    D.t.hidePalette();
+    D.t.runCommand('split');
+    await D.settle();
+  },
+  async 'small window'(D) {
+    D.t.store().state.settings.smallWindow = true;
+    D.engineEvent('openUrls', { urls: ['https://from-another-app.example/'] });
+    await D.wait(() => D.t.minis.size === 1);
+    const m = [...D.t.minis.values()][0];
+    await D.wait(() => m.view.webContents.tab && D.windows.get(m.win.id).visible);
+    ok(D.tabs.get(m.view.webContents.tab).window === D.windows.get(m.win.id).engine, 'its page is in the small window');
+    const t = m.view.webContents.tab;
+    D.t.keepMini(m);
+    await D.wait(() => D.t.minis.size === 0 && D.t.activeItem().url === 'https://from-another-app.example/');
+    await D.settle();
+    ok(D.windows.size === 1 && D.tabs.get(t).window === [...D.windows.values()][0].engine && D.tabs.get(t).shown, 'kept in the main window, same page');
+  },
+  async 'private space'(D) {
+    D.t.openPrivate();
+    await D.settle();
+    D.t.paletteSubmit({ mode: 'new', result: { kind: 'url', url: 'https://secret.example/' } });
+    await D.wait(() => { const v = D.t.views.get(D.t.activeItem()?.id); return v && v.webContents.tab; });
+    await D.settle();
+    D.t.store().saveNow();
+    const fs = await import('node:fs');
+    ok(!fs.readFileSync(D.userData + '/state.json', 'utf8').includes('secret.example'), 'nothing written');
+    await D.t.closePrivate();
+    ok(D.cleared && !D.t.store().state.spaces.some(s => s.private), 'and its data is cleared');
+  },
+};
+const only = process.argv[2];
+for (const [name, fn] of Object.entries(tests)) {
+  if (only && !name.includes(only)) continue;
+  const D = startDrift({ state: base() });
+  const before = failed;
+  try { await D.wait(() => D.t.viewsEnabled(), 6000); await D.wait(() => D.t.attached.has('t1') && !D.tabs.get(D.t.views.get('t1').webContents.tab).loading); await fn(D); } catch (e) { failed++; console.log('  ✗ ' + e.message); }
+  const errors = D.errors.filter(e => !/offline/.test(e));
+  if (errors.length) { failed++; console.log('  ✗ errors: ' + errors.slice(0, 4).join('\n      ').slice(0, 1500)); }
+  D.stop();
+  console.log(`${failed === before ? '✓' : '✗'} ${name}`);
+}
+console.log(failed ? `${failed} PROBLEMS` : 'NO PROBLEMS');
+process.exit(failed ? 1 : 0);

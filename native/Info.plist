@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>Drift</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundleIdentifier</key><string>app.drift.browser</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Drift</string>
+  <key>CFBundleDisplayName</key><string>Drift</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@BUILD@</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSPrincipalClass</key><string>BrowserCrApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>UIDesignRequiresCompatibility</key><true/>
+  <key>NSUserActivityTypes</key><array><string>NSUserActivityTypeBrowsingWeb</string></array>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>CFBundleURLTypes</key>
+  <array><dict><key>CFBundleURLName</key><string>Web site URL</string><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict><key>CFBundleTypeName</key><string>HTML document</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string>
+    <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array></dict></array>
+  <key>NSCameraUsageDescription</key><string>Websites you allow can use your camera, for example for video calls.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Websites you allow can use your microphone, for example for video calls.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Websites you allow can connect to Bluetooth devices you choose.</string>
+  <key>NSLocationUsageDescription</key><string>Websites you allow can see your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Websites you allow can see your location.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Websites you share your screen or a window with may ask to hear its audio.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Pages you open on your own network, such as a router, and Cast devices are reached through it.</string>
+</dict>
+</plist>

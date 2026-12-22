@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Drift</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div id="bg"><div class="bg"></div><div class="bg"></div></div>
+  <div id="app">
+    <div id="edge"></div>
+    <aside id="sidebar">
+      <div id="topbar">
+        <div id="traffic"></div>
+        <div class="grow"></div>
+        <button class="icon-btn" id="btn-sidebar" title="Hide sidebar"></button>
+        <button class="icon-btn" id="btn-back" title="Back"></button>
+        <button class="icon-btn" id="btn-forward" title="Forward"></button>
+        <button class="icon-btn" id="btn-reload" title="Reload"></button>
+      </div>
+
+      <div id="urlbar" title="Edit URL"><span id="url-lock"></span><span id="url-text">Search or enter URL</span><button id="url-copy" title="Copy URL"></button></div>
+
+      <div id="scroll">
+        <div id="favorites" data-section="favorites"></div>
+        <div id="pager"><div id="space-view">
+          <div id="space-header"><span class="space-icon"></span><span class="space-name"></span><span class="space-profile"></span></div>
+          <div id="pinned" class="list" data-section="pinned" data-parent=""></div>
+          <div id="divider"><span class="line"></span><button id="btn-clear" title="Archive all unpinned tabs">Clear</button></div>
+          <div id="newtab" class="row"><span class="fav plus"></span><span class="title">New Tab</span></div>
+          <div id="today" class="list" data-section="today" data-parent=""></div>
+          <div id="dropzone-end"></div>
+        </div></div>
+      </div>
+
+      <div id="media"></div>
+
+      <div id="toast"></div>
+
+      <div id="bottombar">
+        <button class="icon-btn" id="btn-archive" title="Archived tabs"></button>
+        <div id="spaces"></div>
+        <button class="icon-btn" id="btn-downloads" title="Downloads" hidden><span class="ring"></span></button>
+        <button class="icon-btn" id="btn-newspace" title="New space"></button>
+      </div>
+    </aside>
+    <div id="resizer"></div>
+    <main id="content">
+      <div id="empty">
+        <div class="empty-mark"></div>
+        <div class="empty-title">Nothing open in this space</div>
+        <div class="empty-sub"><kbd class="mod"></kbd><kbd>T</kbd> to search or open a site</div>
+      </div>
+    </main>
+  </div>
+  <script src="icons.js"></script>
+  <script src="swipe.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>

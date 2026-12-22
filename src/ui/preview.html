@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Link preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 12px -apple-system, system-ui, sans-serif; }
+    #dim { position: fixed; inset: 0; background: rgba(16, 12, 28, 0.34); border-radius: 10px; animation: in 0.2s ease-out; }
+    @keyframes in { from { opacity: 0; } }
+    .closing #dim, .closing #tools { opacity: 0; transition: opacity 0.12s ease-in; animation: none; }
+    #tools { position: fixed; right: 9px; top: 18px; display: flex; flex-direction: column; gap: 8px; animation: in 0.25s ease-out 0.08s backwards; }
+    button { width: 34px; height: 34px; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      background: rgba(255, 255, 255, 0.94); color: #1d1b24; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22); transition: transform 0.12s ease; }
+    button:hover { transform: scale(1.08); }
+    @media (prefers-color-scheme: dark) { button { background: rgba(58, 54, 68, 0.96); color: #f2f0f7; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div id="dim"></div>
+  <div id="tools">
+    <button data-op="close" title="Close (Esc)"></button>
+    <button data-op="keep" title="Open as a tab (⌘O)"></button>
+    <button data-op="split" title="Open beside this page"></button>
+  </div>
+  <script src="icons.js"></script>
+  <script src="preview.js"></script>
+</body>
+</html>

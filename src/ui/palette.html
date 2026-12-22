@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Command Bar</title>
+  <link rel="stylesheet" href="palette.css">
+</head>
+<body>
+  <div id="backdrop"></div>
+  <div id="box">
+    <div id="inputrow">
+      <span id="glyph"></span>
+      <input id="input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
+    </div>
+    <div id="hint"></div>
+    <div id="results"></div>
+  </div>
+  <div id="switcher"></div>
+  <form id="authbox" autocomplete="off">
+    <div id="auth-title">Sign in</div>
+    <div id="auth-sub"></div>
+    <input id="auth-user" placeholder="Username" spellcheck="false" autocomplete="off">
+    <input id="auth-pass" type="password" placeholder="Password" autocomplete="off">
+    <div id="auth-buttons"><button type="button" id="auth-cancel">Cancel</button><button type="submit" id="auth-ok">Sign In</button></div>
+  </form>
+  <div id="findbox">
+    <input id="findinput" spellcheck="false" autocomplete="off" placeholder="Find in page">
+    <span id="count"></span>
+    <button id="find-prev" title="Previous (Shift+Enter)"></button>
+    <button id="find-next" title="Next (Enter)"></button>
+    <button id="find-close" title="Close (Esc)"></button>
+  </div>
+  <script src="icons.js"></script>
+  <script src="palette.js"></script>
+</body>
+</html>

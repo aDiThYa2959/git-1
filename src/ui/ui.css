@@ -1,0 +1,442 @@
+/* A space's look is a handful of variables, set by ui.js on the page root, on each background
+   layer and on the copy of a space that slides past during a swipe:
+   --space its colour, --g1/--g2 the gradient, --g3 the glow, --wash, --ink (text), --grain.
+   ".themed" marks those elements, so everything derived from the variables is worked out there. */
+:root, .themed {
+  --space: #7c6cf2;
+  --text: #1d1b24;
+  --text-2: color-mix(in srgb, var(--text) 60%, transparent);
+  --row-hover: rgba(255, 255, 255, 0.38);
+  --row-active: rgba(255, 255, 255, 0.92);
+  --tile: rgba(255, 255, 255, 0.34);
+  --tile-hover: rgba(255, 255, 255, 0.55);
+  --line: color-mix(in srgb, var(--text) 14%, transparent);
+  --shadow: 0 1px 2px rgba(20, 16, 40, 0.10), 0 2px 8px rgba(20, 16, 40, 0.06);
+  --tint-a: color-mix(in srgb, var(--space) 34%, #f6f4f1);
+  --tint-b: color-mix(in srgb, var(--space) 52%, #ebe7f2);
+  --pane: color-mix(in srgb, #ffffff 55%, transparent);
+  color-scheme: light;
+}
+:root {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sidebar-w: 260px;
+  --gap: 8px;
+  --opa: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root, .themed {
+    --text: #f2f0f7;
+    --pane: color-mix(in srgb, #2a2830 70%, transparent);
+    --row-hover: rgba(255, 255, 255, 0.07);
+    --row-active: rgba(255, 255, 255, 0.16);
+    --tile: rgba(255, 255, 255, 0.07);
+    --tile-hover: rgba(255, 255, 255, 0.12);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --tint-a: color-mix(in srgb, var(--space) 30%, #1b1a20);
+    --tint-b: color-mix(in srgb, var(--space) 18%, #141318);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font: 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* The window background: two layers, one per space, that fade into each other while you swipe.
+   Each is painted once and only its opacity changes, so the fade costs almost nothing. */
+#bg { position: fixed; inset: 0; z-index: -1; }
+.bg {
+  position: absolute; inset: 0; opacity: 0; visibility: hidden;
+  background:
+    linear-gradient(var(--wash, transparent), var(--wash, transparent)),
+    radial-gradient(120% 75% at 100% 100%, color-mix(in srgb, var(--g3, transparent) 60%, transparent), transparent 72%),
+    linear-gradient(in oklab 160deg, color-mix(in srgb, var(--g1, var(--tint-a)) var(--opa), transparent), color-mix(in srgb, var(--g2, var(--tint-b)) var(--opa), transparent));
+}
+.bg.on { opacity: 1; visibility: visible; }
+.bg.fading { visibility: visible; will-change: opacity; }
+/* On macOS the window is translucent (vibrancy); let some of it through. On battery with
+   Battery Saver on, the sidebar is opaque (one less layer for the GPU to blend). */
+html.mac:not(.lowpower) { --opa: 82%; }
+html .bg.solid { --opa: 100%; }
+/* Grain: a small noise tile, drawn once. */
+.bg::after {
+  content: ''; position: absolute; inset: 0; opacity: var(--grain, 0);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: default; }
+
+#app { position: relative; height: 100vh; overflow: hidden; -webkit-app-region: drag; }
+
+/* ---------------------------------------------------------------- sidebar */
+#sidebar {
+  position: absolute; left: 0; top: 0; bottom: 0; z-index: 2;
+  width: var(--sidebar-w);
+  display: flex;
+  flex-direction: column;
+  padding: 6px 4px 8px 8px;
+  overflow: hidden;
+  /* Not a window-drag area: macOS doesn't deliver trackpad swipes to drag areas. */
+  -webkit-app-region: no-drag;
+}
+#sidebar > * { flex-shrink: 0; }
+#sidebar > #scroll { flex-shrink: 1; }
+/* Hidden sidebar: it slides out over the edge, and the page moves aside without being resized
+   (ui.js drives both). Touching the window's left edge brings it back: main.js notices that
+   while a page covers the window, and #edge does when no page is open. */
+.undocked #sidebar.away { visibility: hidden; }
+#edge { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; z-index: 3; -webkit-app-region: no-drag; }
+.undocked #edge { display: block; }
+.undocked #sidebar.away #topbar { -webkit-app-region: no-drag; }
+.undocked #resizer { display: none; }
+
+#topbar { display: flex; align-items: center; height: 34px; gap: 2px; padding-right: 2px; -webkit-app-region: drag; }
+#traffic { width: 72px; flex: none; display: flex; gap: 8px; align-items: center; padding-left: 6px; }
+html.mac.fs #traffic { width: 4px; }
+html:not(.mac) #traffic { width: auto; }
+.win-dot { width: 12px; height: 12px; border-radius: 50%; -webkit-app-region: no-drag; opacity: 0.9; }
+.win-dot.close { background: #ff5f57; } .win-dot.min { background: #febc2e; } .win-dot.max { background: #28c840; }
+.win-dot:hover { filter: brightness(0.9); }
+.grow { flex: 1; }
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-2);
+  -webkit-app-region: no-drag;
+}
+.icon-btn:hover { background: var(--row-hover); color: var(--text); }
+.icon-btn:disabled { opacity: 0.35; background: none; }
+
+#urlbar {
+  margin: 6px 4px 10px 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--tile);
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  -webkit-app-region: no-drag;
+  white-space: nowrap; overflow: hidden;
+}
+#urlbar:hover { background: var(--tile-hover); }
+#url-text { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+#url-copy { display: inline-flex; padding: 4px; margin-right: -6px; border-radius: 6px; color: var(--text-2); opacity: 0; transition: opacity 0.12s ease; }
+#urlbar:hover #url-copy.on { opacity: 1; }
+#url-copy:hover { background: var(--row-hover); color: var(--text); }
+#url-text.placeholder { color: var(--text-2); }
+#url-lock { display: inline-flex; color: var(--text-2); }
+#url-lock:empty { display: none; }
+
+#scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* reaches the sidebar's edges, so spaces slide right across it */
+  margin: 0 -4px 0 -8px;
+  padding: 0 8px;
+  -webkit-app-region: no-drag;
+  scrollbar-width: none;
+}
+#pager { position: relative; }
+.ghost { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; color: var(--text); }
+#scroll::-webkit-scrollbar { display: none; }
+
+/* favorites */
+#favorites {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#favorites:empty { display: none; }
+#favorites.drop-target:empty { display: block; height: 44px; border: 1.5px dashed var(--line); border-radius: 10px; }
+.fav-tile {
+  height: 44px; border-radius: 10px; background: var(--tile);
+  display: flex; align-items: center; justify-content: center; position: relative;
+}
+.fav-tile:hover { background: var(--tile-hover); }
+.fav-tile.active { background: var(--row-active); box-shadow: var(--shadow); }
+.fav-tile img, .fav-tile .letter { width: 18px; height: 18px; }
+.fav-tile.unloaded img { opacity: 0.75; }
+.fav-tile.drop-before { box-shadow: -3px 0 0 -1px var(--space); }
+
+/* space header */
+#space-header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px 6px;
+  font-weight: 600; font-size: 13px; color: var(--text-2);
+}
+.space-icon { font-size: 14px; }
+.space-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-profile {
+  margin-left: auto; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px;
+  background: var(--tile); color: var(--text-2); white-space: nowrap;
+}
+.space-profile:empty { display: none; }
+
+/* rows */
+.list { min-height: 6px; }
+#pinned:empty { min-height: 10px; }
+.row {
+  height: 36px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 6px 0 10px;
+  border-radius: 9px;
+  position: relative;
+  margin-bottom: 1px;
+}
+.row:hover { background: var(--row-hover); }
+.row.active { background: var(--row-active); box-shadow: var(--shadow); }
+.row .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.unloaded .title { color: var(--text-2); }
+.row.unloaded .fav img { opacity: 0.7; }
+.fav {
+  width: 16px; height: 16px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-2); position: relative;
+}
+.fav img { width: 16px; height: 16px; border-radius: 3px; }
+.letter {
+  width: 16px; height: 16px; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: #fff;
+  background: var(--space);
+}
+.spinner {
+  position: absolute; inset: -3px;
+  border-radius: 50%;
+  border: 1.6px solid transparent;
+  border-top-color: var(--space);
+  /* Stops after 16 s: some pages never finish loading, and a spinner keeps the screen redrawing. */
+  animation: spin 0.8s linear 20;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.row .x, .row .speaker {
+  width: 22px; height: 22px; border-radius: 6px;
+  display: none; align-items: center; justify-content: center;
+  color: var(--text-2); flex: none;
+}
+.row .speaker { display: inline-flex; }
+.row:hover .x { display: inline-flex; }
+.row .x:hover, .row .speaker:hover { background: var(--row-hover); color: var(--text); }
+.row.active .x:hover { background: rgba(0, 0, 0, 0.06); }
+
+.row.folder .fav { color: var(--text-2); }
+.row.folder .chev { color: var(--text-2); transition: transform 0.22s var(--ease); display: inline-flex; }
+.folder-wrap.open > .row.folder .chev { transform: rotate(90deg); }
+/* Folders open and close smoothly. */
+.children-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.24s var(--ease); }
+.folder-wrap.open > .children-wrap { grid-template-rows: 1fr; }
+.children { padding-left: 14px; overflow: hidden; min-height: 0; }
+
+#newtab { color: var(--text-2); }
+#newtab .fav { color: var(--text-2); }
+
+#divider { display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 10px; height: 30px; }
+#divider .line { flex: 1; height: 1px; background: var(--line); }
+#btn-clear {
+  font-size: 11px; color: var(--text-2); padding: 2px 6px; border-radius: 5px;
+  opacity: 0; transition: opacity 0.15s;
+}
+#divider:hover #btn-clear { opacity: 1; }
+#btn-clear:hover { background: var(--row-hover); color: var(--text); }
+#dropzone-end { height: 40px; }
+
+/* drag & drop markers */
+.row.drop-before::before, .row.drop-after::after, .folder-wrap.drop-after::after {
+  content: ''; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px; background: var(--space);
+}
+.row.drop-before::before { top: -1px; }
+.row.drop-after::after { bottom: -1px; }
+.folder-wrap { position: relative; }
+.row.drop-into { box-shadow: inset 0 0 0 1.5px var(--space); }
+.list.drop-target-empty { box-shadow: inset 0 0 0 1.5px var(--space); border-radius: 9px; min-height: 30px; }
+.dragging { opacity: 0.45; }
+
+/* inline rename */
+.inline-input {
+  flex: 1; min-width: 0;
+  font: inherit; color: var(--text);
+  background: var(--row-active); border: 0; outline: 1.5px solid var(--space);
+  border-radius: 5px; padding: 3px 6px; margin: 0 -6px;
+  user-select: text; -webkit-user-select: text;
+}
+.space-icon .inline-input { width: 44px; flex: none; margin: 0; }
+
+/* bottom bar / spaces */
+#bottombar {
+  display: flex; align-items: center; gap: 4px; padding: 8px 4px 0 0;
+  -webkit-app-region: no-drag;
+}
+#spaces { flex: 1; display: flex; justify-content: center; gap: 2px; overflow: hidden; }
+.space-btn {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px; opacity: 0.55; position: relative;
+}
+.space-btn:hover { background: var(--row-hover); opacity: 0.9; }
+.space-btn.active { opacity: 1; background: var(--row-hover); }
+.space-btn.drop-into { box-shadow: inset 0 0 0 1.5px var(--space); opacity: 1; }
+
+/* toast */
+#toast {
+  position: absolute; left: 8px; right: 8px; bottom: 48px;
+  padding: 9px 12px; border-radius: 10px;
+  background: rgba(28, 26, 36, 0.92); color: #fff;
+  font-size: 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  opacity: 0; transform: translateY(6px); transition: opacity 0.18s, transform 0.18s;
+  pointer-events: none; -webkit-app-region: no-drag;
+}
+#toast.show { opacity: 1; transform: none; pointer-events: auto; }
+#toast.clickable { cursor: pointer; }
+
+/* resize handle */
+#resizer {
+  position: absolute; top: 0; bottom: 0; left: calc(var(--sidebar-w) - 4px); width: 8px; cursor: col-resize;
+  -webkit-app-region: no-drag; z-index: 3;
+}
+
+/* ---------------------------------------------------------------- content */
+#content {
+  position: absolute; z-index: 1;
+  top: var(--gap); right: var(--gap); bottom: var(--gap); left: var(--sidebar-w);
+  display: flex;
+  gap: var(--gap);
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+/* Sidebar hidden: the page is the whole window, edge to edge. Only a split keeps a line between. */
+.undocked #content { inset: 0; gap: 3px; }
+.pane {
+  flex: 1;
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--pane);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 10px rgba(20, 16, 40, 0.10);
+}
+.undocked .pane { border-radius: var(--pane-r, 0); box-shadow: none; }
+.pane.focused { box-shadow: 0 0 0 2px color-mix(in srgb, var(--space) 70%, transparent), 0 2px 10px rgba(20, 16, 40, 0.10); }
+
+#empty {
+  position: absolute; inset: 0;
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  color: var(--text-2); text-align: center;
+}
+.no-tab #empty { display: flex; }
+.empty-mark {
+  width: 44px; height: 44px; border-radius: 14px;
+  background: linear-gradient(135deg, var(--space), color-mix(in srgb, var(--space) 40%, #fff));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--space) 35%, transparent);
+  margin-bottom: 6px;
+}
+.empty-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.empty-sub { font-size: 12px; }
+kbd {
+  font: 600 11px/1 -apple-system, system-ui, sans-serif;
+  display: inline-block; padding: 3px 6px; margin: 0 1px;
+  border-radius: 5px; background: var(--tile); color: var(--text);
+}
+
+/* downloads button: a ring fills while something is downloading */
+#btn-downloads { position: relative; }
+#btn-downloads[hidden] { display: none; }
+#btn-downloads .ring {
+  position: absolute; inset: 3px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(var(--space) calc(var(--p, 0) * 1turn), transparent 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+  opacity: 0; transition: opacity 0.2s;
+}
+#btn-downloads.active .ring { opacity: 1; }
+#btn-downloads.active { color: var(--text); }
+
+/* ---------------------------------------------------------------- motion (Arc-style) */
+.row { transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease; }
+.row:active { transform: scale(0.985); }
+.fav-tile { transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease; }
+.fav-tile:active { transform: scale(0.94); }
+.space-btn { transition: background 0.16s ease, opacity 0.16s ease, transform 0.12s ease; }
+.space-btn:active { transform: scale(0.9); }
+.icon-btn { transition: background 0.12s ease, color 0.12s ease; }
+#urlbar { transition: background 0.16s ease; }
+
+@keyframes row-in { from { height: 0; opacity: 0; margin-bottom: 0; transform: translateY(-4px); } }
+.row.appear { animation: row-in 0.24s var(--ease); overflow: hidden; }
+@keyframes row-out { 60% { opacity: 0; } to { height: 0; opacity: 0; margin-bottom: 0; transform: scale(0.96); } }
+.row.leaving { animation: row-out 0.16s ease-in forwards; overflow: hidden; pointer-events: none; }
+@keyframes fade-in { from { opacity: 0; } }
+.fade-in { animation: fade-in 0.28s ease-out; }
+
+#topbar .icon-btn, #urlbar, #bottombar .icon-btn, #media { transition: background 0.16s ease, color 0.3s ease; }
+
+/* pinned tab that has wandered off its pinned page: click its icon to go back */
+.row.moved .fav { cursor: pointer; }
+.row.moved .fav .back { display: none; color: var(--text); }
+.row.moved .fav:hover > :not(.back) { display: none; }
+.row.moved .fav:hover .back { display: inline-flex; }
+.row.moved .title::before { content: '/'; color: var(--text-2); margin-right: 6px; }
+
+/* what's playing in another tab */
+#media { display: none; align-items: center; gap: 2px; margin: 8px 4px 0 0; padding: 4px 4px 4px 10px; height: 40px; border-radius: 10px; background: var(--tile); }
+#media.show { display: flex; animation: media-in 0.26s var(--ease); }
+@keyframes media-in { from { opacity: 0; transform: translateY(10px); } }
+#media .fav { margin-right: 8px; }
+#media .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#media button { width: 26px; height: 26px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); }
+#media button:hover { background: var(--row-hover); color: var(--text); }
+#media button.on { color: var(--text); }
+
+/* Honour macOS "Reduce motion". */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Arc themes that put light text on a dark gradient, whatever the system appearance. */
+.theme-dark {
+  --text: var(--ink, #f2f0f7);
+  --text-2: color-mix(in srgb, var(--text) 78%, transparent);
+  --row-hover: rgba(255, 255, 255, 0.13);
+  --row-active: rgba(255, 255, 255, 0.26);
+  --tile: rgba(255, 255, 255, 0.14);
+  --tile-hover: rgba(255, 255, 255, 0.21);
+  --pane: rgba(20, 18, 28, 0.38);
+  color-scheme: dark;
+}
+/* …and dark text on a light one, also when the Mac is in dark mode. */
+.theme-light {
+  --text: var(--ink, #1d1b24);
+  --text-2: color-mix(in srgb, var(--text) 74%, transparent);
+  --row-hover: rgba(255, 255, 255, 0.32);
+  --row-active: rgba(255, 255, 255, 0.92);
+  --tile: rgba(255, 255, 255, 0.3);
+  --tile-hover: rgba(255, 255, 255, 0.48);
+  --shadow: 0 1px 2px rgba(20, 16, 40, 0.10), 0 2px 8px rgba(20, 16, 40, 0.06);
+  --pane: rgba(255, 255, 255, 0.55);
+  color-scheme: light;
+}
+
+/* Private space: always dark, so it's obvious nothing here is saved. */
+.private {
+  --text: #f2f0f7;
+  --wash: transparent;
+  --row-hover: rgba(255, 255, 255, 0.07);
+  --row-active: rgba(255, 255, 255, 0.16);
+  --tile: rgba(255, 255, 255, 0.08);
+  --tile-hover: rgba(255, 255, 255, 0.13);
+  --tint-a: #2c2a34;
+  --tint-b: #1c1a22;
+  color-scheme: dark;
+}
+.private .space-profile { background: rgba(255, 255, 255, 0.14); color: #fff; }

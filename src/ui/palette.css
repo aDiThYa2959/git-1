@@ -1,0 +1,133 @@
+:root {
+  --bg: rgba(252, 251, 254, 0.97);
+  --text: #1d1b24;
+  --text-2: rgba(29, 27, 36, 0.55);
+  --sel: rgba(124, 108, 242, 0.14);
+  --line: rgba(29, 27, 36, 0.08);
+  --accent: #7c6cf2;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: rgba(36, 34, 42, 0.97);
+    --text: #f2f0f7;
+    --text-2: rgba(242, 240, 247, 0.55);
+    --sel: rgba(255, 255, 255, 0.09);
+    --line: rgba(255, 255, 255, 0.08);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: transparent;
+  font: 14px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  user-select: none;
+}
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
+
+#box, #backdrop, #findbox, #authbox, #switcher { display: none; }
+body.mode-switcher #switcher { display: flex; }
+body.mode-palette #box, body.mode-palette #backdrop, body.mode-auth #backdrop { display: block; }
+body.mode-auth #authbox { display: flex; }
+body.mode-find #findbox { display: flex; }
+
+#backdrop { position: fixed; inset: 0; background: rgba(20, 16, 36, 0.14); }
+
+#box {
+  position: fixed;
+  left: 50%; top: 14vh;
+  width: min(660px, calc(100vw - 48px));
+  transform: translateX(-50%);
+  background: var(--bg);
+  border-radius: 16px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 24px 70px rgba(20, 16, 40, 0.35);
+  overflow: hidden;
+  animation: pop 0.22s cubic-bezier(0.2, 0.9, 0.25, 1.08);
+}
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.97); } }
+#backdrop { animation: dim 0.18s ease-out; }
+@keyframes dim { from { opacity: 0; } }
+/* closing: a quick fade over the page, which already has the keyboard again */
+body.closing { pointer-events: none; }
+body.closing #box, body.closing #authbox { opacity: 0; transform: translateX(-50%) scale(0.98); transition: opacity 0.11s ease-in, transform 0.11s ease-in; animation: none; }
+body.closing #backdrop, body.closing #findbox, body.closing #switcher { opacity: 0; transition: opacity 0.11s ease-in; animation: none; }
+
+/* recent tabs, while ⌃ is held. Appears after a moment, so a quick ⌃Tab just switches. */
+#switcher {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  gap: 6px; padding: 12px; border-radius: 20px; background: var(--bg);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 24px 70px rgba(20, 16, 40, 0.35);
+  animation: dim 0.12s ease-out 0.11s backwards;
+}
+.sw { width: 128px; padding: 18px 10px 12px; border-radius: 13px; display: flex; flex-direction: column; align-items: center; gap: 12px; transition: background 0.12s ease; }
+.sw.sel { background: var(--sel); }
+.sw .ic { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--text-2); }
+.sw .ic img { width: 32px; height: 32px; border-radius: 7px; }
+.sw .ic svg { width: 26px; height: 26px; }
+.sw .t { font-size: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+#inputrow { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 58px; }
+#glyph { display: inline-flex; color: var(--text-2); }
+#glyph svg { width: 18px; height: 18px; }
+#input {
+  flex: 1; border: 0; outline: 0; background: transparent;
+  font: 17px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  user-select: text;
+}
+#input::placeholder { color: var(--text-2); }
+#hint { display: none; padding: 0 18px 8px 48px; font-size: 12px; color: var(--accent); }
+#hint.show { display: block; }
+
+#results { border-top: 1px solid var(--line); padding: 6px; max-height: 60vh; overflow-y: auto; }
+#results:empty { display: none; }
+.res {
+  display: flex; align-items: center; gap: 12px;
+  height: 42px; padding: 0 12px; border-radius: 10px;
+}
+.res.sel { background: var(--sel); }
+.res .ic { width: 18px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); }
+.res .ic img { width: 16px; height: 16px; border-radius: 3px; }
+.res .main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
+.res .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.res .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); font-size: 12.5px; flex: 1 1 0; min-width: 40px; }
+.res .k { flex: none; font-size: 11.5px; color: var(--text-2); }
+.res .k kbd {
+  font: 600 11px/1 -apple-system, system-ui, sans-serif; padding: 3px 6px; border-radius: 5px;
+  background: var(--line); color: var(--text);
+}
+.res .badge { flex: none; font-size: 11px; color: var(--text-2); padding: 2px 8px; border-radius: 6px; background: var(--line); }
+.res.sel .badge { color: var(--text); }
+
+/* find bar */
+#findbox {
+  position: fixed; inset: 6px 6px auto 6px; height: 46px;
+  align-items: center; gap: 4px; padding: 0 6px 0 14px;
+  background: var(--bg); border-radius: 12px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(20, 16, 40, 0.22);
+}
+#findinput { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); user-select: text; }
+#count { font-size: 12px; color: var(--text-2); min-width: 44px; text-align: right; padding-right: 4px; }
+#findbox button { width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); }
+#findbox button:hover { background: var(--sel); color: var(--text); }
+
+/* sign-in box for password-protected sites */
+#authbox {
+  position: fixed; left: 50%; top: 18vh; transform: translateX(-50%);
+  width: min(400px, calc(100vw - 48px)); flex-direction: column; gap: 10px;
+  background: var(--bg); border-radius: 16px; padding: 22px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 24px 70px rgba(20, 16, 40, 0.35);
+}
+#auth-title { font-size: 16px; font-weight: 600; }
+#auth-sub { font-size: 12.5px; color: var(--text-2); margin-top: -6px; word-break: break-word; }
+#authbox input {
+  font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
+  border-radius: 9px; padding: 9px 11px; outline: none; user-select: text;
+}
+#authbox input:focus { border-color: var(--accent); }
+#auth-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+#auth-buttons button { padding: 8px 16px; border-radius: 9px; font-weight: 600; }
+#auth-cancel { background: var(--line); }
+#auth-ok { background: var(--accent); color: #fff; }

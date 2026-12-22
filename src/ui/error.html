@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Can’t open this page</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body {
+      display: flex; align-items: center; justify-content: center;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      color: #1d1b24; background: #fbfaf8;
+    }
+    @media (prefers-color-scheme: dark) { body { color: #f2f0f7; background: #1f1e24; } .detail, .small { color: #a9a6b4 !important; } button.secondary { background: #2e2c35 !important; color: #f2f0f7 !important; } }
+    .card { max-width: 480px; padding: 32px; text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    .detail { color: #6b6878; margin: 0 0 22px; word-break: break-word; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    button {
+      font: inherit; font-weight: 600; border: 0; border-radius: 9px; padding: 9px 16px;
+      background: #7c6cf2; color: #fff; cursor: pointer;
+    }
+    button.secondary { background: #ecebf0; color: #1d1b24; }
+    button.danger { background: transparent; color: #c0392b; text-decoration: underline; font-weight: 500; }
+    .small { font-size: 12px; color: #6b6878; margin-top: 18px; }
+    code { font-size: 12px; opacity: 0.7; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">Can’t reach this site</h1>
+    <p class="detail" id="detail"></p>
+    <div class="buttons">
+      <button id="retry">Try Again</button>
+      <button id="adblock" class="secondary" hidden>Turn Off Ad Blocker for This Site</button>
+      <span id="others"></span>
+    </div>
+    <p class="small" id="certnote" hidden></p>
+    <div class="buttons"><button id="proceed" class="danger" hidden></button></div>
+    <p><code id="code"></code></p>
+  </div>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const url = q.get('url') || '';
+    let host = url;
+    try { host = new URL(url).hostname; } catch (e) { /* keep raw */ }
+    const desc = q.get('desc') || '';
+    const api = window.driftErrorPage;
+    const friendly = {
+      ERR_NAME_NOT_RESOLVED: 'The address couldn’t be found. Check the spelling, or your connection.',
+      ERR_INTERNET_DISCONNECTED: 'You appear to be offline.',
+      ERR_CONNECTION_REFUSED: 'The site refused the connection.',
+      ERR_CONNECTION_TIMED_OUT: 'The site took too long to respond.',
+      ERR_BLOCKED_BY_CLIENT: 'Drift’s ad blocker blocked this page.',
+      ERR_CERT_AUTHORITY_INVALID: 'The site’s security certificate isn’t from a trusted authority.',
+      ERR_CERT_COMMON_NAME_INVALID: 'The site’s security certificate doesn’t match its address.',
+      ERR_CERT_DATE_INVALID: 'The site’s security certificate has expired or isn’t valid yet.',
+    };
+    document.title = host ? `${host} — can’t open` : 'Can’t open this page';
+    document.getElementById('title').textContent = q.get('cert') ? `This connection to ${host} isn’t private` : (host ? `Can’t reach ${host}` : 'Can’t reach this site');
+    document.getElementById('detail').textContent = friendly[desc] || (q.get('cert') ? 'The site’s security certificate isn’t valid.' : 'Something went wrong loading this page.');
+    document.getElementById('code').textContent = desc;
+    document.getElementById('retry').onclick = () => { if (/^https?:/i.test(url)) location.href = url; };
+
+    if (api && q.get('adblock')) {
+      const b = document.getElementById('adblock');
+      b.hidden = false;
+      b.onclick = () => api.adblockOff();
+    }
+    const names = { safari: 'Safari', chrome: 'Chrome', firefox: 'Firefox' };
+    if (api) {
+      for (const id of (q.get('others') || '').split(',').filter(Boolean)) {
+        const b = document.createElement('button');
+        b.className = 'secondary';
+        b.textContent = `Open in ${names[id] || id}`;
+        b.onclick = () => api.openElsewhere(id);
+        document.getElementById('others').appendChild(b);
+      }
+    }
+    if (q.get('cert')) {
+      const note = document.getElementById('certnote');
+      note.hidden = false;
+      if (api && q.get('local')) {
+        note.textContent = 'This looks like a device or server on your own network (for example a router or NAS), which often uses a self-made certificate.';
+        const p = document.getElementById('proceed');
+        p.hidden = false;
+        p.textContent = `Continue to ${host} (not secure)`;
+        p.onclick = () => api.proceed();
+      } else {
+        note.textContent = 'Someone could be trying to intercept your connection. Drift doesn’t let you bypass this warning for public sites.';
+      }
+    }
+  </script>
+</body>
+</html>
