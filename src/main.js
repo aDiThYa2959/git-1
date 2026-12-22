@@ -2720,11 +2720,11 @@ ipcMain.handle('drift-pk:create', (e, req) => pkHandle(e, req, async (p) => {
 
 ipcMain.handle('drift-pk:get', (e, req) => pkHandle(e, req, async (p) => {
   const allow = (Array.isArray(req.allow) ? req.allow : []).filter(a => a && isB64u(a.id, 1400));
-  const wired = (a) => !a.transports || !a.transports.length || a.transports.some(t => ['usb', 'nfc', 'ble', 'smart-card'].includes(t));
+  const elsewhere = (a) => !a.transports || !a.transports.length || a.transports.some(t => t !== 'internal'); // a phone ("hybrid") or a USB key
   const mine = passkeys.available() ? passkeys.forSite(p.rpId, allow.map(a => a.id)) : [];
   if (!mine.length) {
     if (passkeys.locked) { pkStoreReady(); return NOT_ALLOWED; }
-    return noPasskey(p, !allow.length || allow.some(wired));
+    return noPasskey(p, !allow.length || allow.some(elsewhere));
   }
   let entry = mine[0];
   if (mine.length > 1) {
@@ -2754,20 +2754,21 @@ engine.hooks.message = async (wc, kind, d, { origin, frame, main }) => {
   } else if (kind === 'drift-media' && d) wc.heardMedia(d, frame);
 };
 
-// The site wants a passkey Drift doesn't have. Say so instead of leaving the page waiting.
-async function noPasskey(p, canUseKey) {
+// The site wants a passkey Drift doesn't have. One on your phone or on a USB key works through
+// Chromium's own window; one that's only in iCloud Keychain on this Mac opens in Safari alone.
+async function noPasskey(p, elsewhere) {
   const last = pkNoticeAt.get(p.wc.id) || 0;
   if (Date.now() - last < 8000) return NOT_ALLOWED; // a page asking over and over
-  const buttons = ['Choose Another Way', ...(isMac ? ['Open in Safari'] : []), ...(canUseKey ? ['Use a USB Security Key'] : [])];
+  const buttons = [...(elsewhere ? ['Use a Phone or Security Key'] : []), ...(isMac ? ['Open in Safari'] : []), 'Choose Another Way'];
   const { response } = await dialog.showMessageBox(p.win, {
-    type: 'info', buttons, defaultId: 0, cancelId: 0,
+    type: 'info', buttons, defaultId: 0, cancelId: buttons.length - 1,
     message: `Drift has no passkey for ${p.rpId}`,
-    detail: 'Passkeys saved in iCloud Keychain, on your phone or in another browser can’t be used here. Sign in another way this time. Then you can add a passkey for Drift in that site’s security settings.',
+    detail: `${elsewhere ? 'If the passkey is on your phone, Drift shows a code to scan with it (Bluetooth has to be on). ' : ''}A passkey that’s only in iCloud Keychain on this Mac works in Safari.\n\nOnce you’re signed in, you can add a passkey for Drift in that site’s security settings.`,
   });
   pkNoticeAt.set(p.wc.id, Date.now());
   if (p.gone()) return NOT_ALLOWED;
   if (buttons[response] === 'Open in Safari') compat.openInBrowser('safari', p.wc.getURL());
-  if (buttons[response] === 'Use a USB Security Key') { toast('Plug in your security key and touch it'); return { native: true }; }
+  if (buttons[response] === 'Use a Phone or Security Key') return { native: true };
   return NOT_ALLOWED;
 }
 
@@ -3013,8 +3014,8 @@ async function fillIconsNow(readArc) {
   }));
 }
 
-// Google refuses new sign-ins in browsers built on an app framework, as Drift is. Its page only
-// says "Try again", which never helps, so say what does.
+// Google decides by itself which browsers may sign in. When it turns one down, its page only says
+// "Try again", so say what helps.
 let refusedAt = 0;
 async function googleRefused(id, url) {
   if (Date.now() - refusedAt < 60000 || !win || win.isDestroyed()) return;
@@ -3026,9 +3027,8 @@ async function googleRefused(id, url) {
   const buttons = [...others.map(b => `Open in ${b.name}`), ...(arcFile ? ['Bring Logins from Arc…'] : []), 'Not Now'];
   const { response } = await dialog.showMessageBox(win, {
     type: 'info', buttons, defaultId: 0, cancelId: buttons.length - 1,
-    message: 'Google doesn’t allow new sign-ins in Drift',
-    detail: 'Google blocks signing in from browsers built the way Drift is, so “Try again” won’t work.\n\n'
-      + 'You can use this page in another browser instead.'
+    message: 'Google didn’t accept this sign-in',
+    detail: 'Google decides which browsers may sign in, and trying again rarely helps.\n\nYou can use this page in another browser instead.'
       + (arcFile ? ' If you were still signed in to this account in Arc, bringing Arc’s logins over may work, because it isn’t a new sign-in.' : '')
       + '\n\nOn other websites, choose email, a password or a passkey instead of “Sign in with Google”.',
   });

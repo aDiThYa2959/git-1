@@ -13,12 +13,14 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const testing = !!(globalThis.__driftInfo && globalThis.__driftInfo.test);
 
 // ---------------------------------------------------------------------------
 // Locating Arc
 function candidatePaths() {
   const out = [];
-  if (process.env.DRIFT_TEST_ARC_DIR) out.push(path.join(process.env.DRIFT_TEST_ARC_DIR, 'StorableSidebar.json'));
+  if (process.env.DRIFT_TEST_ARC_DIR) return [path.join(process.env.DRIFT_TEST_ARC_DIR, 'StorableSidebar.json')];
+  if (testing) return []; // a test never looks at the real Arc on this Mac
   if (process.platform === 'darwin') {
     out.push(path.join(os.homedir(), 'Library', 'Application Support', 'Arc', 'StorableSidebar.json'));
   } else if (process.platform === 'win32') {
@@ -38,7 +40,7 @@ function candidatePaths() {
 function findArcSidebarFile() {
   const there = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
   const own = candidatePaths().find(there);
-  if (own || process.env.DRIFT_TEST_ARC_DIR || process.platform !== 'darwin') return own || null;
+  if (own || testing || process.env.DRIFT_TEST_ARC_DIR || process.platform !== 'darwin') return own || null;
   // Arc's folder is gone: use a backup copy of it on the Desktop, if there is one.
   const desk = path.join(os.homedir(), 'Desktop', 'Arc-backup');
   return [desk, path.join(desk, 'Arc')].map(d => path.join(d, 'StorableSidebar.json')).find(there) || null;
@@ -392,6 +394,7 @@ function getArcKey() {
   return new Promise((resolve, reject) => {
     const derive = (pw) => crypto.pbkdf2Sync(pw, 'saltysalt', 1003, 16, 'sha1');
     if (process.env.DRIFT_TEST_ARC_KEYCHAIN_PASSWORD) return resolve(derive(process.env.DRIFT_TEST_ARC_KEYCHAIN_PASSWORD));
+    if (testing) return reject(new Error('not in a test'));
     if (process.platform !== 'darwin') return reject(new Error('Importing logins is only supported on macOS.'));
     execFile('/usr/bin/security', ['find-generic-password', '-w', '-s', 'Arc Safe Storage'], { timeout: 180000 }, (err, stdout) => {
       if (err) return reject(new Error('macOS did not give Drift access to Arc’s keychain item, so logins and passwords were skipped.'));

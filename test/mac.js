@@ -6,14 +6,16 @@
   const E = D.engine;
   const env = globalThis.process.env;
   const out = env.DRIFT_RESULTS;
+  const own = !!env.DRIFT_OWN_MAC; // somebody's own Mac: only Drift's windows are photographed, and no setting of the Mac is touched
   const say = (t) => H.call('log', { level: 'test', text: t });
   let bad = 0;
   const ok = (v, what) => { say(`${v ? 'CHECK ok ' : 'CHECK BAD'} ${what}`); if (!v && ++bad <= 8) screen(`bad-${bad}`); return v; };
-  const screen = (name) => H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', `${out}/${name}.png`] }).catch(() => {});
+  const screen = (name) => own ? H.call('test.shot', { win: win(), file: `${out}/${name}.png` }) : H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', `${out}/${name}.png`] }).catch(() => {});
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const until = async (fn, what, ms = 12000) => { const t = Date.now(); for (;;) { let v; try { v = await fn(); } catch { v = null; } if (v) return v; if (Date.now() - t > ms) { ok(false, 'waited too long for ' + what); return null; } await sleep(50); } };
   const win = () => D.win().id;
   const shot = async (name, w = win()) => {
+    if (H.call('test.shot', { win: w, file: `${out}/${name}.png` }) || own) return;
     const n = H.call('win.info', { win: w }).number;
     await H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', '-o', '-l', String(n), `${out}/${name}.png`] }).catch(e => say('no picture ' + e.message));
   };
@@ -162,6 +164,21 @@
     ok(D.store().state.settings.askWhereToSave !== false, 'asks where to save by default');
     const set = await D.sessionFor('Default').service('ac_downloads_settings', {});
     ok(set.askWhereToSave === true, 'and the engine knows: ' + JSON.stringify(set));
+    if (own) { D.store().state.settings.downloadDir = out; await D.downloads().applyAll(); await sleep(300); }
+    await open('http://localhost:8765/links.html', 'Links');
+    await click('#file');
+    const p = await until(() => H.call('test.panels', {})[0], 'the Save panel', 9000);
+    if (p) {
+      say('save panel: ' + JSON.stringify(p)); await sleep(700); if (!own) await screen('06-save-panel');
+      ok(/^saved article/.test(p.name), 'the Mac asks where to save, with the file’s name filled in');
+      H.call('test.panel', { ok: false }); await sleep(900);
+      ok(!H.call('test.panels', {}).length && !D.downloads().list.length, 'cancelling leaves nothing behind');
+      await click('#file'); await until(() => H.call('test.panels', {})[0], 'the Save panel again', 9000); await sleep(700);
+      H.call('test.panel', { ok: true });
+      const a = await until(() => D.downloads().list.find(x => x.state === 'completed'), 'the file you chose a place for', 9000);
+      ok(a && /saved article/.test(a.name), 'saved where chosen: ' + (a && a.path));
+      if (a) D.downloads().list.length = 0;
+    }
     D.store().state.settings.askWhereToSave = false; D.store().state.settings.downloadDir = out; D.downloads().applyAll(); await sleep(400);
     await open('http://localhost:8765/links.html', 'Links');
     await click('#file');
@@ -205,7 +222,7 @@
     ok(!D.win().isFullScreen() && pane().x > 100, 'Escape leaves it: ' + JSON.stringify(pane()));
     D.closeTab(id);
   });
-  await step('links from other apps', async () => {
+  if (!own) await step('links from other apps', async () => {
     await H.start('proc.run', { file: '/usr/bin/open', args: ['-a', globalThis.__driftInfo.bundle, 'http://localhost:8765/welcome.html'] });
     const m = await until(() => [...D.minis.values()][0] || (D.activeItem() && D.activeItem().url.includes('welcome') && 1), 'the link to arrive');
     ok(!!m, 'a link from another app opened');
@@ -265,7 +282,7 @@
     say('copy protection offered: ' + JSON.stringify(await c.executeJavaScript(`Promise.all(['com.apple.fps', 'com.apple.fps.1_0', 'com.widevine.alpha'].map(k => navigator.requestMediaKeySystemAccess(k, [{ initDataTypes: ['sinf', 'skd', 'cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="hvc1.2.4.L150.B0"' }, { contentType: 'video/mp4; codecs="avc1.640028"' }] }]).then(() => k + ' yes', e => k + ' ' + e.name)))`).catch(e => e.message)));
     await shot('11-netflix');
   });
-  await step('Google sign-in', async () => {
+  if (!own) await step('Google sign-in', async () => {
     await open('https://accounts.google.com/');
     await sleep(2500);
     await click('input[type=email]'); await type('nobody.at.all@example.com'); await key('Enter');
@@ -279,7 +296,7 @@
     say('store page: ' + String(await js(`[...document.querySelectorAll('button')].map(b => b.innerText.trim()).filter(Boolean).join(' | ')`)).slice(0, 300));
     await shot('15-store');
   });
-  await step('dark mode', async () => {
+  if (!own) await step('dark mode', async () => {
     await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to tell appearance preferences to set dark mode to true'], timeout: 8000 }).catch(() => {});
     await sleep(2000); D.selectTab(D.space().today.find(t => t.url.includes('article')).id); await sleep(900); await shot('16-dark');
     await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to tell appearance preferences to set dark mode to false'], timeout: 8000 }).catch(() => {});

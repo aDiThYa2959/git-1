@@ -1,6 +1,7 @@
 // Only in test mode (--drift-test): real mouse, keyboard and trackpad events, made inside the app, so
 // the cloud Mac can use Drift the way a person does.
 #import "drift.h"
+#include <dlfcn.h>
 
 static NSEventModifierFlags Mods(NSString *s) {
   NSEventModifierFlags f = 0;
@@ -65,6 +66,26 @@ void InstallTestOps(void) {
         if (last) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ done(nil, @{ @"window" : @(e.windowNumber), @"mine" : @(w.window.windowNumber), @"precise" : @(e.hasPreciseScrollingDeltas) }); });
       });
     }
+  };
+  // A picture of one of Drift's own windows, and nothing else on the screen. An app may take those
+  // without the Screen Recording permission.
+  o[@"test.shot"] = ^id(Args *a) {
+    auto take = (CGImageRef (*)(CGRect, uint32_t, uint32_t, uint32_t))dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
+    CGImageRef i = take && w ? take(CGRectNull, 1 << 3, (uint32_t)w.window.windowNumber, 1 << 0) : NULL; // this window, without its shadow
+    if (!i) return @NO;
+    NSData *d = [[[NSBitmapImageRep alloc] initWithCGImage:i] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    CGImageRelease(i);
+    return @([d writeToFile:[a str:@"file"] atomically:YES]);
+  };
+  o[@"test.panels"] = ^id(Args *a) { // the Mac's own Save and Open panels that are up now
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSWindow *w in NSApp.windows) if (w.visible && [w isKindOfClass:NSSavePanel.class]) [out addObject:@{ @"kind" : w.className, @"name" : ((NSSavePanel *)w).nameFieldStringValue ?: @"", @"folder" : ((NSSavePanel *)w).directoryURL.path ?: @"" }];
+    return out;
+  };
+  o[@"test.panel"] = ^id(Args *a) {
+    for (NSWindow *w in NSApp.windows) if (w.visible && [w isKindOfClass:NSSavePanel.class]) { if ([a flag:@"ok"]) [(NSSavePanel *)w ok:nil]; else [(NSSavePanel *)w cancel:nil]; return @YES; }
+    return @NO;
   };
   o[@"test.views"] = ^id(Args *a) { // what's in the window, back to front
     NSMutableArray *out = [NSMutableArray array];
