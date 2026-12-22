@@ -58,6 +58,7 @@
     await key('Enter');
     await until(() => wc() && wc().getTitle() === 'Links', 'the typed address to open');
     ok(D.activeItem().url === 'http://localhost:8765/links.html', 'opened ' + D.activeItem().url);
+    await sleep(500); // the command bar has faded out
   });
   await step('clicking links', async () => {
     if (!wc() || wc().getTitle() !== 'Links') await open('http://localhost:8765/links.html', 'Links');
@@ -82,6 +83,7 @@
     await until(async () => (await js('msg.textContent')) === 'from popup: hello', 'the pop-up to talk to its page');
     await sleep(500);
     ok(true, 'sign-in style pop-up works');
+    D.win().focus(); await sleep(400); // it had the keyboard
     await click('#plain');
     await until(() => wc().getTitle() === 'Welcome', 'an ordinary link');
     await sleep(200);
@@ -110,7 +112,7 @@
     answers.push('Save');
     await key('Enter');
     await until(() => wc().getTitle() === 'Welcome', 'the form to be sent');
-    await until(async () => (await D.loginStore().refresh()).length === 1, 'the password to be saved');
+    await until(async () => { await sleep(400); return (await D.loginStore().refresh()).length === 1; }, 'the password to be saved', 8000);
     const e = D.loginStore().list()[0];
     ok(e && e.username === 'someone' && (await D.loginStore().reveal(e.id)) === 'correct horse', 'saved in the engine’s password manager: ' + JSON.stringify(e && [e.origin, e.username]));
     wc().loadURL('http://localhost:8765/form.html').catch(() => {});

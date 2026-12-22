@@ -2508,7 +2508,7 @@ engine.on('service', ({ topic, json }) => {
   let d;
   try { d = JSON.parse(json); } catch { return; }
   if (topic === 'downloads.changed' && d.download) {
-    const s = [...sessions.values()].find(x => (d.download.offTheRecord ? x.isPrivate : x.folder && String(d.profile || d.profileDir || 'Default').endsWith(x.folder))) || sessionFor('Default');
+    const s = [...sessions.values()].find(x => (d.download.offTheRecord ? x.isPrivate : x.folder && path.basename(d.profile || 'Default') === x.folder)) || sessionFor('Default');
     downloads.note(s, d.download);
   }
 });

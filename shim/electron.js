@@ -72,7 +72,7 @@ class Session extends EventEmitter {
   // One of the engine's own services (see chrome/browser/ardia), for this profile.
   async service(name, args) {
     await this.ready;
-    return start('service', { name, profile: this.folder || 'Default', json: JSON.stringify({ ...args, ...(this.isPrivate ? { offTheRecord: true } : {}) }) }).then(r => JSON.parse(r || '{}'));
+    return start('service', { name, profile: `${info.userData}/Engine/${this.folder || 'Default'}`, json: JSON.stringify({ ...args, ...(this.isPrivate ? { offTheRecord: true } : {}) }) }).then(r => JSON.parse(r || '{}'));
   }
   op(op, args) { return this.profile ? call('profile', { profile: this.profile, op, ...args }) : undefined; }
   // Adds cookies without touching newer ones the engine already has. Resolves with how many.
