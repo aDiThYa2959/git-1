@@ -64,13 +64,14 @@ static void Completed(void *, uint64_t request, int32_t status, const char *json
 
 // The engine's own services: cookies, history, passwords, downloads (chrome/browser/ardia).
 typedef void (*ServiceReply)(void *, const char *);
-typedef void (*ServiceFn)(const char *, const char *, const char *, ServiceReply, void *);
+typedef void (*ServiceFn)(const char *, const char *, ServiceReply, void *);
 typedef void (*SinkFn)(void (*)(void *, const char *, const char *), void *);
-static ServiceFn gService;
+static void *gEngine;
 void ServiceCall(NSString *name, NSString *profile, NSString *json, Done done) {
-  if (!gService) return done(@"this engine has no services", nil);
+  ServiceFn fn = [name hasPrefix:@"ac_"] ? (ServiceFn)dlsym(gEngine, name.UTF8String) : nullptr;
+  if (!fn) return done([@"the engine has no " stringByAppendingString:name], nil);
   void *box = (void *)CFBridgingRetain([done copy]);
-  gService(name.UTF8String, profile.UTF8String, json.UTF8String, [](void *box, const char *reply) {
+  fn(profile.UTF8String, json.UTF8String, [](void *box, const char *reply) {
     Done done = CFBridgingRelease(box);
     NSString *text = @(reply ?: "{}");
     id v = Parsed(reply);
@@ -95,6 +96,7 @@ static void Heard(void *, const char *json) {
         InstallSystemOps();
         InstallWindowOps();
         InstallStreamOps();
+        if (gTest) InstallTestOps();
         StartCore();
         gReady = YES;
         for (id x in gEarly) Tell(@"engine.openUrls", x);
@@ -196,7 +198,7 @@ int main(int argc, const char **argv) {
     NSString *fw = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Chromium Framework.framework/Chromium Framework"];
     void *lib = dlopen(fw.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     if (!lib) { Log(@"the engine is missing: %s", dlerror()); NSAlert *a = [NSAlert new]; a.messageText = @"Drift’s engine is missing"; a.informativeText = @"Run the installer again to put it back."; [a runModal]; return 2; }
-    gService = (ServiceFn)dlsym(lib, "ac_engine_call");
+    gEngine = lib;
     if (SinkFn sink = (SinkFn)dlsym(lib, "ac_engine_set_event_sink")) {
       static auto heard = [](void *, const char *topic, const char *json) {
         NSString *t = @(topic ?: ""), *j = @(json ?: "null");

@@ -1,0 +1,5 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Links</title><style>body{margin:0;font:18px system-ui}a,button{position:absolute;left:40px;width:300px;height:40px;display:block}</style>
+<a id="blank" style="top:40px" href="/form.html" target="_blank">New tab</a><a id="plain" style="top:100px" href="/welcome.html">Ordinary</a>
+<button id="pop" style="top:160px" onclick="w=open('/popup.html','signin','width=420,height=360')">Pop-up</button><a id="file" style="top:220px" href="/article.html" download="saved article.html">Download</a>
+<button id="cam" style="top:280px" onclick="navigator.mediaDevices.getUserMedia({audio:true}).then(()=>document.title='mic ok',e=>document.title='mic '+e.name)">Microphone</button>
+<p style="position:absolute;top:340px;left:40px" id="msg">-</p><script>addEventListener('message',e=>{msg.textContent='from popup: '+e.data})</script></html>

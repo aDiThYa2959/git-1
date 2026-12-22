@@ -68,6 +68,7 @@ void Log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 void InstallWindowOps(void);
 void InstallStreamOps(void);
 void InstallSystemOps(void);
+void InstallTestOps(void); // only in test mode
 DriftPage *PageWithId(uint64_t ident);
 DriftWindow *WindowWithId(uint64_t ident);
 DriftWindow *WindowForEngine(uint64_t engine);

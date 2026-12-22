@@ -18,7 +18,7 @@ run() { # name, test script, seconds
   grep -aE "^DRIFT" "results/$1.log" | cut -c1-900 | head -150
   echo "--- other output"; grep -avE "^DRIFT|^\s*$" "results/$1.log" | cut -c1-260 | sort | uniq -c | sort -rn | head -25
 }
-run main test/mac.js 150
+run main test/mac.js 330
 kill $web 2>/dev/null
 for f in results/*.png; do [ -f "$f" ] && bash scripts/show.sh "$(basename "$f" .png)" "$f"; done
 for c in ~/Library/Logs/DiagnosticReports/Drift*; do [ -f "$c" ] && { echo "=== crash $c"; grep -v "^ *$" "$c" | head -c 9000; cp "$c" results/; }; done

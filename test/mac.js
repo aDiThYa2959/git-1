@@ -1,40 +1,258 @@
-// Runs inside the finished app on the cloud Mac. Prints CHECK lines and takes pictures.
+// Runs inside the finished app on the cloud Mac, and uses it the way a person does: real clicks,
+// typing and trackpad movements. Prints CHECK lines and takes pictures.
 (async () => {
   const H = globalThis.__driftHost;
   const D = globalThis.__driftTest;
-  const out = globalThis.process.env.DRIFT_RESULTS;
+  const E = D.engine;
+  const env = globalThis.process.env;
+  const out = env.DRIFT_RESULTS;
   const say = (t) => H.call('log', { level: 'test', text: t });
-  const ok = (v, what) => say(`${v ? 'CHECK ok ' : 'CHECK BAD'} ${what}`);
+  const ok = (v, what) => { say(`${v ? 'CHECK ok ' : 'CHECK BAD'} ${what}`); return v; };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  const until = async (fn, what, ms = 15000) => { const t = Date.now(); for (;;) { let v; try { v = fn(); } catch { v = null; } if (v) return v; if (Date.now() - t > ms) { ok(false, 'waited too long for ' + what); return null; } await sleep(50); } };
-  const shot = async (name, full) => {
-    const n = H.call('win.info', { win: D.win().id }).number;
-    await H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', ...(full ? [] : ['-o', '-l', String(n)]), `${out}/${name}.png`] }).catch(e => say('no picture ' + e.message));
+  const until = async (fn, what, ms = 12000) => { const t = Date.now(); for (;;) { let v; try { v = await fn(); } catch { v = null; } if (v) return v; if (Date.now() - t > ms) { ok(false, 'waited too long for ' + what); return null; } await sleep(50); } };
+  const win = () => D.win().id;
+  const shot = async (name, w = win()) => {
+    const n = H.call('win.info', { win: w }).number;
+    await H.start('proc.run', { file: '/usr/sbin/screencapture', args: ['-x', '-o', '-l', String(n), `${out}/${name}.png`] }).catch(e => say('no picture ' + e.message));
   };
-  const step = async (name, fn) => { try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); } };
-  globalThis.__driftHost.answer('test.dialog', (a) => { say('DIALOG ' + a.message + ' [' + a.buttons.join(' | ') + ']'); const r = (globalThis.__answers || []).shift(); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
+  const only = env.DRIFT_ONLY ? env.DRIFT_ONLY.split(',') : null;
+  const step = async (name, fn) => { if (only && !only.some(x => name.includes(x))) return; say(`--- ${name}`); try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); } };
+  const answers = [];
+  H.answer('test.dialog', (a) => { const r = answers.shift(); say(`DIALOG ${a.message} [${a.buttons.join(' | ')}] → ${r === undefined ? 'cancel' : r}`); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
+  const wc = () => D.activeWC();
+  const js = (code) => wc().executeJavaScript(code);
+  const open = async (url, title) => { D.openTab(url); return until(() => wc() && (wc().tab || wc().web) && !wc().isLoading() && (!title || wc().getTitle() === title) && wc(), 'opening ' + url, 25000); };
+  const pane = () => D.views.get(D.space().activeTabId).getBounds();
+  const click = async (sel, more = {}) => { const r = await js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); const b = pane(); H.call('test.click', { win: win(), x: b.x + r.x, y: b.y + r.y, ...more }); await sleep(150); };
+  const type = async (text) => { H.call('test.key', { win: win(), text }); await sleep(120 + text.length * 12); };
+  const key = async (k, mods = '') => { H.call('test.key', { win: win(), key: k, mods }); await sleep(200); };
+  const ui = (code) => D.win().webContents.executeJavaScript(code);
+  const uiClick = async (sel, more = {}) => { const r = await ui(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); if (!r) throw new Error('not in the sidebar: ' + sel); H.call('test.click', { win: win(), ...r, ...more }); await sleep(200); };
+  const pal = (code) => D.palette().webContents.executeJavaScript(code);
 
   const t0 = Date.now();
   await until(() => D.viewsEnabled(), 'pages to be allowed', 40000);
   say(`pages allowed after ${Date.now() - t0} ms`);
   await step('first page', async () => {
-    const wc = await until(() => D.activeWC() && D.activeWC().tab && !D.activeWC().isLoading() && D.activeWC(), 'the first page', 20000);
-    ok(wc && wc.getTitle() === 'A Quiet Morning', 'first page: ' + (wc && wc.getTitle()));
-    const v = await wc.executeJavaScript('({ w: innerWidth, h: innerHeight, ua: navigator.userAgent, dpr: devicePixelRatio, brands: JSON.stringify(navigator.userAgentData && navigator.userAgentData.brands) })');
-    say('page sees ' + JSON.stringify(v));
-    await sleep(1500);
-    await shot('window');
-    await shot('screen', true);
+    const c = await until(() => wc() && wc().tab && !wc().isLoading() && wc(), 'the first page', 20000);
+    ok(c && c.getTitle() === 'A Quiet Morning', 'first page: ' + (c && c.getTitle()));
+    say('page sees ' + JSON.stringify(await js('({ w: innerWidth, h: innerHeight, ua: navigator.userAgent, dpr: devicePixelRatio })')));
+    await sleep(800);
+    await shot('01-window');
+    say('views: ' + JSON.stringify(H.call('test.views', { win: win() })));
   });
-  await step('interface', async () => {
-    const side = await D.win().webContents.executeJavaScript(`({ rows: document.querySelectorAll('.tab, .row, [data-id]').length, favs: document.querySelectorAll('#favorites > *').length, space: document.querySelector('.space-name')?.textContent, bg: getComputedStyle(document.body).background.slice(0, 80), w: innerWidth, h: innerHeight })`);
-    say('interface: ' + JSON.stringify(side));
-    ok(side && side.favs >= 4 && side.space === 'Personal', 'sidebar is filled in');
+  await step('typing in the command bar', async () => {
+    await key('t', 'cmd');
+    await until(() => pal('document.activeElement && document.activeElement.id'), 'the command bar');
+    await type('welcome');
+    await sleep(400);
+    await shot('02-palette');
+    const v = await pal(`document.querySelector('input')?.value`);
+    ok(v === 'welcome', 'typed text arrived: ' + v);
+    for (let i = 0; i < 7; i++) H.call('test.key', { win: win(), key: 'Backspace' });
+    await key('Escape');
+    await until(() => D.win().contentView && !H.call('test.views', { win: win() }).slice(-1)[0].includes('1024, 6'), 'the command bar to close', 3000);
+    D.showPalette({ mode: 'new' });
+    await sleep(300);
+    await type('localhost:8765/links.html');
+    await key('Enter');
+    await until(() => wc() && wc().getTitle() === 'Links', 'the typed address to open');
+    ok(D.activeItem().url === 'http://localhost:8765/links.html', 'opened ' + D.activeItem().url);
   });
-  await step('command bar', async () => { D.showPalette({ mode: 'new' }); await sleep(700); await shot('palette'); D.hidePalette(); await sleep(300); });
-  await step('sidebar hidden', async () => { D.runCommand('toggle-sidebar'); await sleep(900); await shot('full'); D.runCommand('toggle-sidebar'); await sleep(700); });
-  await step('other space', async () => { D.switchSpace('s2'); await until(() => D.activeWC() && D.activeWC().getTitle() === 'Form', 'the other space', 20000); await sleep(1200); await shot('space2'); D.switchSpace('s1'); await sleep(900); });
-  await step('split', async () => { D.toggleSplit(D.store().state.spaces[0].today[1].id); await sleep(3000); await shot('split'); D.toggleSplit(); await sleep(400); });
+  await step('clicking links', async () => {
+    if (!wc() || wc().getTitle() !== 'Links') await open('http://localhost:8765/links.html', 'Links');
+    const links = D.space().activeTabId;
+    const count = () => D.space().today.length;
+    const n = count();
+    await click('#blank', { mods: 'cmd' });
+    await until(() => count() === n + 1, '⌘-click to open a tab behind');
+    ok(D.space().activeTabId === links, '⌘-click stays on this page');
+    await click('#blank');
+    await until(() => D.activeItem().url.includes('form.html') && count() === n + 2, 'a new-tab link');
+    D.selectTab(links); await sleep(300);
+    await click('#blank', { mods: 'shift' });
+    await until(() => D.preview(), '⇧-click to preview');
+    await sleep(900); await shot('03-preview');
+    await key('Escape');
+    await until(() => !D.preview(), 'Escape to close the preview');
+    await click('#blank', { mods: 'alt' });
+    await until(() => D.space().split, '⌥-click to split');
+    D.toggleSplit(); await sleep(300); D.selectTab(links); await sleep(300);
+    await click('#pop');
+    await until(async () => (await js('msg.textContent')) === 'from popup: hello', 'the pop-up to talk to its page');
+    await sleep(500);
+    ok(true, 'sign-in style pop-up works');
+    await click('#plain');
+    await until(() => wc().getTitle() === 'Welcome', 'an ordinary link');
+    await sleep(200);
+    ok(wc().navigationHistory.canGoBack(), 'Back is available');
+    await key('[', 'cmd');
+    await until(() => wc().getTitle() === 'Links', '⌘[ to go back');
+  });
+  await step('sidebar clicks', async () => {
+    const other = D.space().today.find(t => t.id !== D.space().activeTabId);
+    await uiClick(`[data-id="${other.id}"]`);
+    await until(() => D.space().activeTabId === other.id, 'clicking a tab in the sidebar');
+    ok(D.space().activeTabId === other.id, 'tab selected by a click');
+    await uiClick('[data-space="s2"]');
+    await until(() => D.space().id === 's2', 'clicking a space');
+    const c = await until(() => wc() && wc().getTitle() === 'Form' && wc(), 'the other space’s page', 20000);
+    ok(!!c, 'other profile works');
+    await sleep(900); await shot('04-space2');
+  });
+  await step('saving and filling a password', async () => {
+    D.switchSpace('s1');
+    await open('http://localhost:8765/form.html', 'Form');
+    await sleep(500);
+    await click('input[name=username]'); await type('someone');
+    await click('input[name=password]'); await type('correct horse');
+    say('typed: ' + await js('document.querySelector("[name=username]").value + " / " + document.querySelector("[name=password]").value.length'));
+    answers.push('Save');
+    await key('Enter');
+    await until(() => wc().getTitle() === 'Welcome', 'the form to be sent');
+    await until(async () => (await D.loginStore().refresh()).length === 1, 'the password to be saved');
+    const e = D.loginStore().list()[0];
+    ok(e && e.username === 'someone' && (await D.loginStore().reveal(e.id)) === 'correct horse', 'saved in the engine’s password manager: ' + JSON.stringify(e && [e.origin, e.username]));
+    wc().loadURL('http://localhost:8765/form.html').catch(() => {});
+    await until(() => wc().getTitle() === 'Form', 'the form again');
+    await sleep(1200);
+    await click('h1');
+    await sleep(500);
+    ok((await js('document.querySelector("[name=password]").value')) === 'correct horse', 'filled in by itself next time');
+    await shot('05-filled');
+  });
+  await step('passkeys', async () => {
+    D.setVerify(async () => 'verified');
+    await open('http://localhost:8765/form.html', 'Form');
+    const made = await js(`navigator.credentials.create({ publicKey: { rp: { id: 'localhost', name: 'Test' }, user: { id: new Uint8Array([1,2,3]), name: 'me', displayName: 'Me' }, challenge: new Uint8Array(16), pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }).then(c => c.id, e => 'error ' + e.message)`);
+    ok(/^[\w-]{40,}$/.test(made), 'made a passkey: ' + made);
+    const got = await js(`navigator.credentials.get({ publicKey: { rpId: 'localhost', challenge: new Uint8Array(16) } }).then(c => c.id + ' ' + c.response.signature.byteLength, e => 'error ' + e.message)`);
+    ok(got.startsWith(made), 'signed in with it');
+  });
+  await step('ad blocker', async () => {
+    await open('http://localhost:8765/article.html', 'A Quiet Morning');
+    const r = await js(`Promise.all(['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://en.wikipedia.org/static/favicon/wikipedia.ico'].map(u => fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'blocked')))`);
+    ok(r && r[0] === 'blocked' && r[1] === 'loaded', 'ads blocked, the rest loads: ' + r);
+    D.toggleSiteAdblock('http://localhost:8765/');
+    await sleep(2500);
+    wc().reload(); await sleep(1500);
+    const r2 = await js(`fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', { mode: 'no-cors' }).then(() => 'loaded', () => 'blocked')`);
+    ok(r2 === 'loaded', 'off for one site: ' + r2);
+    D.toggleSiteAdblock('http://localhost:8765/');
+  });
+  await step('downloads', async () => {
+    ok(D.store().state.settings.askWhereToSave !== false, 'asks where to save by default');
+    const set = await D.sessionFor('Default').service('ac_downloads_settings', {});
+    ok(set.askWhereToSave === true, 'and the engine knows: ' + JSON.stringify(set));
+    D.store().state.settings.askWhereToSave = false; D.store().state.settings.downloadDir = out; D.downloads().applyAll(); await sleep(400);
+    await open('http://localhost:8765/links.html', 'Links');
+    await click('#file');
+    const d = await until(() => D.downloads().list.find(x => x.state === 'completed'), 'a download');
+    ok(d && /saved article/.test(d.name), 'downloaded ' + (d && d.name));
+  });
+  await step('sleeping tabs', async () => {
+    const c = await open('http://localhost:8765/article.html', 'A Quiet Morning');
+    const id = D.space().activeTabId;
+    await js('scrollTo(0, 40)');
+    D.openTab('http://localhost:8765/welcome.html'); await sleep(2500);
+    const n = D.sleepTabs(0);
+    ok(n > 0 && D.asleep.has(id), `${n} tabs put to sleep (kept awake: ${[...D.views.values()].map(v => v.webContents.keptAwake).filter(Boolean).map(String)})`);
+    D.selectTab(id);
+    await until(() => c.tab && !c.isLoading(), 'the tab to wake');
+    await sleep(1000);
+    ok((await js('document.querySelector("h1").textContent')) === 'A Quiet Morning', 'woke up again');
+  });
+  await step('video and sound', async () => {
+    await open('http://localhost:8765/video.html', 'Video');
+    const id = D.space().activeTabId;
+    await click('body'); await sleep(1500);
+    await until(() => D.playing.get(id)?.on, 'sound to be noticed');
+    D.openTab('http://localhost:8765/welcome.html'); await sleep(1500);
+    ok(D.mediaSummary() && D.mediaSummary().id === id, 'the sidebar shows what’s playing');
+    await shot('06-media');
+    await D.toggleMedia(id); await sleep(700);
+    ok(D.playing.get(id) && !D.playing.get(id).on, 'paused from the sidebar');
+    say('floating: ' + JSON.stringify([...D.floating]));
+    D.closeTab(id);
+  });
+  await step('hidden sidebar', async () => {
+    D.selectTab(D.space().today.find(t => t.url.includes('article')).id); await sleep(600);
+    await key('s', 'cmd'); await sleep(900);
+    const i = H.call('win.info', { win: win() });
+    const b = pane();
+    ok(b.x === 0 && b.y === 0 && b.width === i.width && b.height === i.height, 'the page fills the window: ' + JSON.stringify(b));
+    await shot('07-full');
+    D.win().edge(true); await sleep(900);
+    await shot('08-edge');
+    ok(pane().x > 100, 'the edge brings the sidebar out');
+    D.win().edge(false); await sleep(1200);
+    await key('s', 'cmd'); await sleep(800);
+    ok(pane().x > 100 && !D.store().state.settings.sidebarVisible === false, 'and back');
+  });
+  await step('swiping between spaces', async () => {
+    const from = D.space().id;
+    const r = await H.start('test.swipe', { win: win(), x: 120, y: 420, dx: -22, dy: 0, steps: 10 });
+    say('swipe event: ' + JSON.stringify(r));
+    await sleep(900);
+    ok(D.space().id !== from, `two fingers changed the space (${from} → ${D.space().id})`);
+    await H.start('test.swipe', { win: win(), x: 120, y: 420, dx: 22, dy: 0, steps: 10 }); await sleep(900);
+    ok(D.space().id === from, 'and back');
+  });
+  await step('error screen', async () => {
+    D.openTab('https://no-such-site.invalid/');
+    await until(() => wc() && wc().errorUrl, 'the error screen', 20000);
+    await sleep(700); await shot('09-error');
+    D.closeTab(D.space().activeTabId);
+  });
+  await step('small window', async () => {
+    D.openMini('http://localhost:8765/article.html');
+    const m = await until(() => [...D.minis.values()][0], 'the small window');
+    await until(() => m.view.webContents.getTitle() === 'A Quiet Morning', 'its page'); await sleep(900);
+    await shot('10-mini', m.win.id);
+    D.keepMini(m); await sleep(900);
+    ok(D.minis.size === 0 && D.activeItem().url.includes('article'), 'kept as a tab');
+    ok((await js('document.querySelector("h1").textContent')) === 'A Quiet Morning', 'still the same page');
+  });
+  await step('private space', async () => {
+    D.openPrivate(); await sleep(300); D.hidePalette();
+    const c = await open('http://localhost:8765/welcome.html', 'Welcome');
+    ok(!!c, 'a private tab opens');
+    await D.closePrivate(); await sleep(400);
+    ok(!D.store().state.spaces.some(s => s.private), 'closed');
+  });
+  await step('streaming', async () => {
+    D.openTab('https://www.netflix.com/in/');
+    const c = await until(() => wc() && wc().web && wc().getTitle() && !wc().isLoading() && wc(), 'Netflix in WebKit', 40000);
+    if (!c) return;
+    await sleep(2500);
+    say('Netflix page: ' + c.getTitle() + ' ' + c.getURL());
+    say('copy protection offered: ' + JSON.stringify(await c.executeJavaScript(`Promise.all(['com.apple.fps', 'com.apple.fps.1_0', 'com.widevine.alpha'].map(k => navigator.requestMediaKeySystemAccess(k, [{ initDataTypes: ['sinf', 'skd', 'cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="hvc1.2.4.L150.B0"' }, { contentType: 'video/mp4; codecs="avc1.640028"' }] }]).then(() => k + ' yes', e => k + ' ' + e.name)))`).catch(e => e.message)));
+    await shot('11-netflix');
+  });
+  await step('Google sign-in', async () => {
+    await open('https://accounts.google.com/');
+    await sleep(2500);
+    await click('input[type=email]'); await type('nobody.at.all@example.com'); await key('Enter');
+    await sleep(6000);
+    say('Google says: ' + wc().getURL().split('?')[0] + ' · ' + String(await js('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 260));
+    ok(!/rejected/.test(wc().getURL()), 'Google didn’t refuse the browser');
+    await shot('12-google');
+  });
+  await step('real sites', async () => {
+    await open('https://github.com/'); await sleep(2500); await shot('13-github');
+    await open('https://www.youtube.com/'); await sleep(3500); await shot('14-youtube');
+  });
+  await step('power when idle', async () => {
+    D.sleepTabs(0);
+    D.selectTab(D.space().today.find(t => t.url.includes('article')).id);
+    await sleep(8000);
+    const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `top -l 2 -s 10 -stats pid,command,cpu,idlew,mem -n 60 | awk '/^PID/{n++} n==2' | grep -iE 'drift|chromium|webkit|PID' ; echo; ps -axo rss,comm | grep -iE 'Drift.app|WebKit.framework' | awk '{s+=$1} END {print "memory MB", s/1024}'`] });
+    say('idle for 10 s:\n' + r.out);
+  });
+  D.store().saveNow();
   say('DONE');
+  H.call('app.quit', {});
+  await sleep(6000);
+  say('CHECK BAD did not quit by itself');
   H.call('app.exit', { code: 0 });
 })();

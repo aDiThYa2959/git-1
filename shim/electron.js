@@ -56,10 +56,15 @@ class Session extends EventEmitter {
       set: (c) => this.importCookies([c]).then(() => {}),
     };
   }
-  async _load() {
+  async _load() { // the engine unloads a profile nobody uses, so the window takes it on straight away
     await ready;
-    if (this.isPrivate) return (await start('profile', { profile: profiles.get('Default'), op: 'offTheRecord' })).profile;
+    if (this.isPrivate) {
+      const { profile } = await start('profile', { profile: profiles.get('Default'), op: 'offTheRecord' });
+      call('window', { window: mainWindow.engine, op: 'prepareProfile', profile });
+      return profile;
+    }
     const { profile } = await start('engine', { op: 'loadProfile', directory: this.folder });
+    call('window', { window: mainWindow.engine, op: 'prepareProfile', profile });
     profiles.set(this.folder, profile);
     return profile;
   }

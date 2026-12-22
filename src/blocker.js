@@ -20,6 +20,16 @@ class Blocker {
     const id = await this.loaded.get(session);
     if (!id) return false;
     const list = [...want.sites, ...(want.on ? [] : [OFF])];
+    // While the engine is still settling its extensions, one can be loaded a second time, which
+    // cuts off the page that was talking to it. A new page then works.
+    for (let tries = 1; ; tries++) {
+      try { return await this.ask(session, id, list); } catch (e) {
+        if (tries >= 6) throw e;
+        await new Promise(r => setTimeout(r, 150 * tries));
+      }
+    }
+  }
+  async ask(session, id, list) {
     const page = await this.open(session, `chrome-extension://${id}/blank.html`);
     try {
       const r = await this.evaluate(page, `(async () => {

@@ -1,0 +1,74 @@
+// Only in test mode (--drift-test): real mouse, keyboard and trackpad events, made inside the app, so
+// the cloud Mac can use Drift the way a person does.
+#import "drift.h"
+
+static NSEventModifierFlags Mods(NSString *s) {
+  NSEventModifierFlags f = 0;
+  if ([s containsString:@"cmd"]) f |= NSEventModifierFlagCommand;
+  if ([s containsString:@"ctrl"]) f |= NSEventModifierFlagControl;
+  if ([s containsString:@"alt"]) f |= NSEventModifierFlagOption;
+  if ([s containsString:@"shift"]) f |= NSEventModifierFlagShift;
+  return f;
+}
+static NSPoint At(DriftWindow *w, Args *a) { return [w.root convertPoint:NSMakePoint([a num:@"x"], [a num:@"y"]) toView:nil]; }
+
+void InstallTestOps(void) {
+  auto o = Ops();
+  o[@"test.click"] = ^id(Args *a) {
+    DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
+    NSPoint p = At(w, a);
+    NSEventModifierFlags f = Mods([a str:@"mods"]);
+    BOOL right = [a flag:@"right"];
+    static NSInteger n = 0; n++;
+    NSTimeInterval t = NSProcessInfo.processInfo.systemUptime;
+    NSEventType types[] = { NSEventTypeMouseMoved, right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown, right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp };
+    for (NSEventType y : types) {
+      NSEvent *e = [NSEvent mouseEventWithType:y location:p modifierFlags:f timestamp:t += 0.02 windowNumber:w.window.windowNumber context:nil eventNumber:n clickCount:y == NSEventTypeMouseMoved ? 0 : MAX(1, (NSInteger)[a num:@"clicks"]) pressure:y == NSEventTypeLeftMouseDown];
+      [NSApp postEvent:e atStart:NO];
+    }
+    return nil;
+  };
+  o[@"test.key"] = ^id(Args *a) {
+    DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
+    NSDictionary *named = @{ @"Enter" : @[ @"\r", @36 ], @"Escape" : @[ @"\x1b", @53 ], @"Tab" : @[ @"\t", @48 ], @"Down" : @[ [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], @125 ] };
+    NSDictionary *codes = @{ @"a" : @0, @"s" : @1, @"d" : @2, @"f" : @3, @"c" : @8, @"v" : @9, @"w" : @13, @"e" : @14, @"r" : @15, @"t" : @17, @"l" : @37, @"n" : @45, @"1" : @18, @"2" : @19, @"o" : @31, @"[" : @33 };
+    NSEventModifierFlags f = Mods([a str:@"mods"]);
+    NSMutableArray *keys = [NSMutableArray array];
+    if ([a has:@"key"]) { NSArray *k = named[[a str:@"key"]] ?: @[ [a str:@"key"], codes[[a str:@"key"]] ?: @0 ]; [keys addObject:k]; }
+    else { NSString *t = [a str:@"text"]; for (NSUInteger i = 0; i < t.length; i++) { NSString *c = [t substringWithRange:NSMakeRange(i, 1)]; [keys addObject:@[ c, codes[c.lowercaseString] ?: @0 ]]; } }
+    NSTimeInterval t = NSProcessInfo.processInfo.systemUptime;
+    for (NSArray *k in keys)
+      for (NSNumber *y in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
+        [NSApp postEvent:[NSEvent keyEventWithType:(NSEventType)y.unsignedIntegerValue location:NSZeroPoint modifierFlags:f timestamp:t += 0.01 windowNumber:w.window.windowNumber context:nil characters:k[0] charactersIgnoringModifiers:k[0] isARepeat:NO keyCode:[k[1] unsignedShortValue]] atStart:NO];
+    return nil;
+  };
+  // Two fingers on the trackpad: `steps` movements of (dx, dy), then lifted.
+  AsyncOps()[@"test.swipe"] = ^(Args *a, Done done) {
+    DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
+    NSPoint p = [w.window convertPointToScreen:At(w, a)];
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    int steps = (int)[a num:@"steps"];
+    double dx = [a num:@"dx"], dy = [a num:@"dy"];
+    for (int i = 0; i <= steps + 1; i++) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.012 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BOOL first = i == 0, last = i == steps + 1;
+        CGEventRef c = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitPixel, 2, first || last ? 0 : (int32_t)dy, first || last ? 0 : (int32_t)dx, 0);
+        CGEventSetIntegerValueField(c, kCGScrollWheelEventIsContinuous, 1);
+        CGEventSetIntegerValueField(c, kCGScrollWheelEventScrollPhase, first ? 1 : last ? 4 : 2); // began, ended, changed
+        CGEventSetLocation(c, CGPointMake(p.x, top - p.y));
+        CGEventSetIntegerValueField(c, kCGMouseEventWindowUnderMousePointer, w.window.windowNumber);
+        CGEventSetIntegerValueField(c, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, w.window.windowNumber);
+        CGEventSetIntegerValueField(c, (CGEventField)51, w.window.windowNumber);
+        NSEvent *e = [NSEvent eventWithCGEvent:c];
+        CFRelease(c);
+        [NSApp postEvent:e atStart:NO];
+        if (last) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ done(nil, @{ @"window" : @(e.windowNumber), @"mine" : @(w.window.windowNumber), @"precise" : @(e.hasPreciseScrollingDeltas) }); });
+      });
+    }
+  };
+  o[@"test.views"] = ^id(Args *a) { // what's in the window, back to front
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSView *v in WindowWithId((uint64_t)[a num:@"win"]).root.subviews) [out addObject:[NSString stringWithFormat:@"%@ %@ r%.0f%@", v.className, NSStringFromRect(v.frame), v.layer.cornerRadius, v.hidden ? @" hidden" : @""]];
+    return out;
+  };
+}

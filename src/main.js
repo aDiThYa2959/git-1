@@ -3339,9 +3339,9 @@ if (!app.requestSingleInstanceLock()) {
     vaultReady = vault.init();
     passkeys = new PasskeyStore(app.getPath('userData'));
     passkeysReady = vaultReady.then(() => passkeys.init());
-    loginStore = new EngineVault(() => [...sessions].filter(([k]) => k !== PRIVATE));
+    loginStore = new EngineVault(() => [...new Set(['Default', ...S().spaces.filter(x => !x.private).map(x => x.profile || 'Default')])].map(p => [p, sessionFor(p)]));
     createWindow();
-    for (const sp of S().spaces) if (!sp.private) sessionFor(sp.profile);
+    sessionFor('Default'); // the others when their space is first opened
     onBattery = powerMonitor.isOnBatteryPower();
     const powerChanged = (b) => { onBattery = b; changed({ persist: false }); if (b) sleepTabs(); };
     powerMonitor.on('on-battery', () => powerChanged(true));

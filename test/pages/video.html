@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Video</title><body style="margin:0;background:#111"><video id="v" width="640" height="360" style="display:block"></video><script>
+const c=document.createElement('canvas');c.width=640;c.height=360;const x=c.getContext('2d');let i=0;setInterval(()=>{x.fillStyle='hsl('+(i+=3)+' 70% 50%)';x.fillRect(0,0,640,360)},40);
+const a=new AudioContext();const o=a.createOscillator();const g=a.createGain();g.gain.value=.05;const d=a.createMediaStreamDestination();o.connect(g).connect(d);o.start();
+const s=c.captureStream(25);d.stream.getAudioTracks().forEach(t=>s.addTrack(t));v.srcObject=s;document.onclick=()=>{a.resume();v.play()}</script></html>

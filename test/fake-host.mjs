@@ -77,7 +77,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
       if (a.op === 'openTab') { const t = newTab(a.url, a.profile, a.window); engineEvent('tabInserted', { window: a.window, tab: t.id, opener: 0, disposition: 'background_tab' }); go(t, a.url); return t.id; }
       if (a.op === 'activateTab') { D.active = a.tab; return null; }
       if (a.op === 'adoptTab') { const t = D.tabs.get(a.tab); if (t) t.window = a.window; return 'adopted'; }
-      if (['close', 'setActedFullScreen', 'setActiveProfile'].includes(a.op)) return null;
+      if (['close', 'setActedFullScreen', 'setActiveProfile', 'prepareProfile'].includes(a.op)) return null;
       throw new Error('no window op ' + a.op);
     },
     profile: (a) => { if (a.op === 'loadComponentExtension') return 'ublockid'; if (a.op === 'setFlag') return null; throw new Error('no profile op ' + a.op); },
