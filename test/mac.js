@@ -350,21 +350,26 @@
     ok(w && w.size === '3840x2160' && w.t > 4, 'in 4K: ' + JSON.stringify(w));
     await shot('14-youtube');
   });
-  await step('a protected film', async () => { // Bitmovin's public test of copy protection
-    answers.push('Use Safari');
-    await open('https://bitmovin.com/demos/drm');
-    await sleep(4000);
-    const start = () => js('(() => { const v = [...document.querySelectorAll("video")].sort((a, b) => b.clientWidth - a.clientWidth)[0]; if (v) { v.scrollIntoView({ block: "center" }); v.play().catch(() => {}); } return !!v; })()');
-    await start(); await sleep(1500); await shot('16-before');
-    const moved = await until(() => wc() && wc().web, 'Drift to offer Safari’s engine', 25000);
-    ok(!!moved, 'Drift offers Safari’s engine');
+  // Axinom gives this out for everybody's tests (github.com/shaka-project/shaka-player, demo/common/assets.js).
+  const AXINOM = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ewogICJ2ZXJzaW9uIjogMSwKICAiY29tX2tleV9pZCI6ICI2OWU1NDA4OC1lOWUwLTQ1MzAtOGMxYS0xZWI2ZGNkMGQxNGUiLAogICJtZXNzYWdlIjogewogICAgInR5cGUiOiAiZW50aXRsZW1lbnRfbWVzc2FnZSIsCiAgICAidmVyc2lvbiI6IDIsCiAgICAibGljZW5zZSI6IHsKICAgICAgImFsbG93X3BlcnNpc3RlbmNlIjogdHJ1ZQogICAgfSwKICAgICJjb250ZW50X2tleXNfc291cmNlIjogewogICAgICAiaW5saW5lIjogWwogICAgICAgIHsKICAgICAgICAgICJpZCI6ICI0MDYwYTg2NS04ODc4LTQyNjctOWNiZi05MWFlNWJhZTFlNzIiLAogICAgICAgICAgImVuY3J5cHRlZF9rZXkiOiAid3QzRW51dVI1UkFybjZBRGYxNkNCQT09IiwKICAgICAgICAgICJ1c2FnZV9wb2xpY3kiOiAiUG9saWN5IEEiCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgImNvbnRlbnRfa2V5X3VzYWdlX3BvbGljaWVzIjogWwogICAgICB7CiAgICAgICAgIm5hbWUiOiAiUG9saWN5IEEiLAogICAgICAgICJwbGF5cmVhZHkiOiB7CiAgICAgICAgICAibWluX2RldmljZV9zZWN1cml0eV9sZXZlbCI6IDE1MCwKICAgICAgICAgICJwbGF5X2VuYWJsZXJzIjogWwogICAgICAgICAgICAiNzg2NjI3RDgtQzJBNi00NEJFLThGODgtMDhBRTI1NUIwMUE3IgogICAgICAgICAgXQogICAgICAgIH0KICAgICAgfQogICAgXQogIH0KfQ.l8PnZznspJ6lnNmfAE9UQV532Ypzt1JXQkvrk8gFSRw';
+  await step('protected films', async () => { // the Shaka Player demo, with public test films
+    const b64 = (t) => { const c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; let o = ''; for (let i = 0; i < t.length; i += 3) { const n = (t.charCodeAt(i) << 16) | ((t.charCodeAt(i + 1) || 0) << 8) | (t.charCodeAt(i + 2) || 0); o += c[n >> 18] + c[(n >> 12) & 63] + (i + 1 < t.length ? c[(n >> 6) & 63] : '') + (i + 2 < t.length ? c[n & 63] : ''); } return o; };
+    const demo = (uri, system, server, advanced) => 'https://shaka-player-demo.appspot.com/demo/#audiolang=en-US;uilang=en-US;panel=HOME;build=compiled;assetBase64=' + b64(JSON.stringify({ name: 'Test film', manifestUri: uri, licenseServers: { __type__: 'map', [system]: server }, extraConfig: { drm: { advanced: { [system]: advanced || {} } } } }));
+    answers.length = 0; answers.push('Use Safari');
+    await open(demo('https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/dash.mpd', 'com.widevine.alpha', 'https://cwip-shaka-proxy.appspot.com/no_auth')); // Google's protection
+    const moved = await until(() => wc() && wc().web, 'Drift to offer Safari’s engine', 30000);
+    ok(!!moved, 'a film Chromium can’t play is offered in Safari’s engine: ' + wc().getURL().split('#')[0]);
     answers.length = 0;
-    await until(() => !wc().isLoading(), 'the page there', 20000); await sleep(3000); await start();
-    const film = () => js('(() => { const v = [...document.querySelectorAll("video")].sort((a, b) => b.clientWidth - a.clientWidth)[0]; return v ? { t: v.currentTime, paused: v.paused, size: v.videoWidth + "x" + v.videoHeight, keys: !!(v.mediaKeys || v.webkitKeys), error: v.error && v.error.message } : null; })()');
-    const v = await until(async () => { const x = await film(); return x && x.t > 1 && x; }, 'the film to play', 30000);
-    ok(!!v, 'and it plays there: ' + JSON.stringify(v || await film()));
-    await shot('16-film');
-  }, 90000);
+    const film = () => js('(() => { const v = document.querySelector("video"); if (v && v.paused && v.readyState > 1) v.play(); return v ? { t: v.currentTime, paused: v.paused, size: v.videoWidth + "x" + v.videoHeight, keys: !!(v.mediaKeys || v.webkitKeys), error: v.error && v.error.message } : null; })()').catch(() => null);
+    const show = async (name, ...how) => { // Apple's
+      D.openTab(demo(...how)); await sleep(1500);
+      const v = await until(async () => { const x = wc() && wc().web && await film(); return x && x.t > 2 && x.keys && x; }, name + ' to play', 30000);
+      ok(!!v, `${name}, with Apple’s copy protection, plays: ` + JSON.stringify(v || await film()));
+      await shot('16-' + name.toLowerCase().replace(/ /g, '-'));
+    };
+    await show('Big Buck Bunny', 'https://na-fps.ezdrm.com/demo/ezdrm/master.m3u8', 'com.apple.fps', 'https://fps.ezdrm.com/api/licenses/b99ed9e5-c641-49d1-bfa8-43692b686ddb', { serverCertificateUri: 'https://fps.ezdrm.com/demo/video/eleisure.cer' });
+    await show('Tears of Steel', 'https://media.axprod.net/TestVectors/Hls/protected_hls_1080p_h264_singlekey/manifest.m3u8', 'com.apple.fps', 'https://drm-fairplay-licensing.axprod.net/AcquireLicense', { serverCertificateUri: 'https://vtb.axinom.com/FPScert/fairplay.cer', headers: { 'X-AxDRM-Message': AXINOM } });
+  }, 120000);
   // What each of Drift's processes uses: [name, share of one processor core, memory]
   const me = globalThis.__driftInfo.pid;
   const processes = async () => {

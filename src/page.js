@@ -156,8 +156,9 @@
     const all = (what) => [...document.querySelectorAll(what)];
     const check = (sure) => {
       if (told || all('video, audio').some(m => !m.paused && m.currentTime > 0 && m.readyState > 1)) return; // it plays
-      if (!sure && !all('video').some(v => v.clientWidth >= 200 && v.clientHeight >= 100)) return;
+      if (!sure && !all('video').some(v => (!v.readyState || v.error) && v.clientWidth >= 200 && v.clientHeight >= 100)) return; // no empty player in sight
       told = true;
+      setTimeout(() => { told = false; }, 10000);
       tell('drift-protected', {});
     };
     const refused = (clicked) => {
