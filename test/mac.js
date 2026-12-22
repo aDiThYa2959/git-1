@@ -185,7 +185,7 @@
     const text = () => js('document.body.innerText');
     ok(!!(await until(async () => /success/i.test(await text()), 'webauthn.io to accept the passkey', 12000)), 'webauthn.io accepted a passkey made by Drift');
     await sleep(800); await press('authenticate');
-    ok(!!(await until(async () => /logged in|you're|you’re/i.test(await text()), 'webauthn.io to sign in', 12000)), 'and signed in with it: ' + c.getURL());
+    ok(!!(await until(async () => /you.re logged in/i.test(await text()), 'webauthn.io to sign in', 12000)), 'and signed in with it: ' + c.getURL());
     await shot('22-webauthn');
     D.closeTab(D.space().activeTabId);
   });
@@ -284,7 +284,7 @@
     const b = pane();
     ok(b.x === 0 && b.y === 0 && b.width === i.width && b.height === i.height, 'away: the page fills the window: ' + JSON.stringify(b));
     await shot('07-full');
-    await js('window.hit = null; addEventListener("mousedown", (e) => { window.hit = [e.clientX, e.clientY]; }, true)');
+    await js('(() => { window.hit = null; addEventListener("mousedown", (e) => { window.hit = [e.clientX, e.clientY]; }, true); })()');
     for (const [x, y] of [[40, 12], [500, 6]]) { H.call('test.click', { win: win(), x, y }); await sleep(250); ok(String(await js('window.hit')) === `${x},${y}`, `the page’s very top can be clicked at ${x}, ${y}: ` + await js('window.hit')); }
     D.pointAtSidebar(true); D.win().edge(true); await sleep(900);
     ok(D.side().at === 'floating' && pane().x === 0 && pane().width === i.width, 'the edge brings it out over the page, which stays where it is');
@@ -295,17 +295,18 @@
     const r = await ui(`(() => { const r = document.querySelector('[data-id="${other.id}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     H.call('test.click', { win: win(), x: r.x + 5, y: r.y + 5 }); await sleep(500);
     ok(D.space().activeTabId === other.id && D.side().at === 'floating', 'a tab in it can be clicked');
-    D.pointAtSidebar(false); await sleep(2600);
+    D.pointAtSidebar(false); D.win().emit('side', false); await sleep(900);
     ok(D.side().at === 'away', 'it goes when the pointer has gone');
     D.pointAtSidebar(true); D.win().edge(true); await sleep(500);
     await uiClick('#btn-sidebar'); await sleep(700);
     ok(D.side().at === 'docked' && pane().x === D.side().width && pane().x + pane().width === i.width, 'its button keeps it open: ' + JSON.stringify(pane()));
-    D.pointAtSidebar(false); D.win().edge(false);
     await sleep(600); await shot('08-docked');
+    D.pointAtSidebar(false);
     const slot = D.space().activeTabId; D.space().activeTabId = null; D.changed(); await key('s', 'cmd'); await sleep(800);
     ok(D.side().at === 'floating', 'with nothing open it stays out'); await shot('08-empty');
     D.selectTab(slot); await key('s', 'cmd'); await sleep(700);
     ok(D.side().at === 'docked', 'and back');
+    D.pointAtSidebar(null);
   });
   await step('swiping between spaces', async () => {
     const from = D.space().id;

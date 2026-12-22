@@ -320,9 +320,9 @@ function leaveSidebar() {
   layoutViews();
   side.leaving = false;
 }
-let pretendInside = false; // for the tests, which have no pointer
+let pretendInside = null; // for the tests, which have no pointer
 function pointerOnSidebar() {
-  if (pretendInside) return true;
+  if (pretendInside !== null) return pretendInside;
   const c = screen.getCursorScreenPoint();
   const b = win.getContentBounds();
   return c.x >= b.x - 2 && c.x <= b.x + side.width + 2 * PEEK_GAP && c.y >= b.y - 2 && c.y <= b.y + b.height + 2;
@@ -3357,7 +3357,7 @@ function createWindow() {
     title: 'Drift',
     show: false,
     backgroundColor: '#00000000',
-    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 17 }, vibrancy: 'sidebar', sidebar: S().settings.sidebarWidth,
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 }, vibrancy: 'sidebar', sidebar: S().settings.sidebarWidth,
     webPreferences: { preload: PRELOAD },
   });
   engine.call('app.home', { window: win.engine });

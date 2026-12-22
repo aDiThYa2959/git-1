@@ -262,7 +262,7 @@ static const CGFloat kGap = 5;
   if (self.edge) [self removeTrackingArea:self.edge];
   self.edge = nil;
   if (!self.owner.watchingEdge) return;
-  self.edge = [[NSTrackingArea alloc] initWithRect:NSMakeRect(0, 0, 4, self.bounds.size.height) options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp owner:self userInfo:nil];
+  self.edge = [[NSTrackingArea alloc] initWithRect:NSMakeRect(0, 0, 6, self.bounds.size.height) options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp owner:self userInfo:nil];
   [self addTrackingArea:self.edge];
 }
 - (void)tell:(BOOL)inside { Tell(@"win", @{ @"win" : @(self.owner.ident), @"name" : @"edge", @"inside" : @(inside) }); }
@@ -286,14 +286,12 @@ static const CGFloat kGap = 5;
 - (BOOL)isFlipped { return YES; }
 - (void)look:(BOOL)floats {
   _clip.layer.cornerRadius = floats ? 11 : 0;
-  _clip.layer.borderWidth = floats ? 0.5 : 0;
-  _clip.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.16].CGColor;
   NSShadow *s = nil;
   if (floats) { s = [NSShadow new]; s.shadowColor = [NSColor colorWithWhite:0 alpha:0.34]; s.shadowBlurRadius = 22; s.shadowOffset = NSMakeSize(0, -5); }
   self.shadow = s;
 }
-- (void)layout {
-  [super layout];
+- (void)setFrameSize:(NSSize)size {
+  [super setFrameSize:size];
   // The outline is given, so macOS doesn't have to work it out from the contents on every frame.
   CGPathRef p = CGPathCreateWithRoundedRect(self.bounds, 11, 11, NULL);
   self.layer.shadowPath = p;
