@@ -133,6 +133,40 @@ static char *Answered(void *, const char *json) {
   }
 }
 
+// Before the engine starts for the very first time: what sites saved in Arc (or, without Arc, in the
+// earlier Drift), so sites that keep you signed in that way, or keep data for offline use, still
+// have it. It's copied on this Mac, and macOS shares the space until something changes.
+static void BringSiteData(void) {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *engine = [gDataDir stringByAppendingPathComponent:@"Engine"];
+  if ([fm fileExistsAtPath:engine]) return;
+  NSString *arc = gTest ? NSProcessInfo.processInfo.environment[@"DRIFT_TEST_ARC_DIR"] ?: @"/nowhere" : [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Arc"];
+  NSData *d = [NSData dataWithContentsOfFile:[gDataDir stringByAppendingPathComponent:@"state.json"]];
+  NSDictionary *state = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+  NSMutableOrderedSet<NSString *> *profiles = [NSMutableOrderedSet orderedSetWithObject:@"Default"];
+  if ([state isKindOfClass:NSDictionary.class] && [state[@"spaces"] isKindOfClass:NSArray.class])
+    for (NSDictionary *s in state[@"spaces"]) if ([s isKindOfClass:NSDictionary.class] && [s[@"profile"] isKindOfClass:NSString.class] && ![s[@"private"] boolValue]) [profiles addObject:s[@"profile"]];
+  NSRegularExpression *odd = [NSRegularExpression regularExpressionWithPattern:@"[^a-z0-9]+" options:0 error:nil];
+  for (NSString *p in profiles) {
+    if ([p containsString:@"/"] || [p hasPrefix:@"."]) continue;
+    NSString *low = p.lowercaseString;
+    NSString *own = [p isEqual:@"Default"] ? @"drift" : [@"drift-" stringByAppendingString:[odd stringByReplacingMatchesInString:low options:0 range:NSMakeRange(0, low.length) withTemplate:@"-"]]; // as partitionFor() in main.js
+    NSArray *places = @[ [NSString stringWithFormat:@"%@/User Data/%@", arc, p], [NSString stringWithFormat:@"%@/Partitions/%@", gDataDir, own] ];
+    for (NSString *from in places) {
+      if (![fm fileExistsAtPath:[from stringByAppendingPathComponent:@"Local Storage/leveldb"]]) continue;
+      NSString *to = [engine stringByAppendingPathComponent:[p isEqual:@"Default"] ? @"Default" : own];
+      [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
+      for (NSString *item in @[ @"Local Storage", @"IndexedDB" ]) {
+        NSError *e = nil;
+        NSString *src = [from stringByAppendingPathComponent:item];
+        if ([fm fileExistsAtPath:src] && ![fm copyItemAtPath:src toPath:[to stringByAppendingPathComponent:item] error:&e]) Log(@"site data %@: %@", item, e.localizedDescription);
+      }
+      for (NSString *lock in @[ @"Local Storage/leveldb/LOCK" ]) [fm removeItemAtPath:[to stringByAppendingPathComponent:lock] error:nil];
+      break;
+    }
+  }
+}
+
 @interface NSApplication (Drift)
 - (void)driftQuit:(id)sender;
 @end
@@ -156,6 +190,8 @@ int main(int argc, const char **argv) {
       for (NSRunningApplication *r in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier ?: @""])
         if (r.processIdentifier != getpid() && !r.terminated) { [r activateWithOptions:NSApplicationActivateAllWindows]; return 0; }
     }
+
+    BringSiteData();
 
     NSString *fw = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Chromium Framework.framework/Chromium Framework"];
     void *lib = dlopen(fw.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);

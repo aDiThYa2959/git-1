@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 sw_vers | tr '\n' ' '; echo; xcrun clang --version | head -1; node -v
 rm -rf results; mkdir -p results
 bash scripts/app.sh || exit 1
+[ "$(uname -m)" = arm64 ] || { echo 'compiled (this Mac has an Intel chip, so it cannot run it)'; exit 0; }
 node test/logic.mjs 2>&1 | grep -v "ExperimentalWarning\|trace-warnings" || true
 python3 -m http.server 8765 --bind 127.0.0.1 --directory test/pages >/dev/null 2>&1 & web=$!
 run() { # name, test script, seconds
