@@ -61,6 +61,8 @@ void InstallTestOps(void) {
         CGEventSetIntegerValueField(c, kCGMouseEventWindowUnderMousePointer, w.window.windowNumber);
         CGEventSetIntegerValueField(c, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, w.window.windowNumber);
         CGEventSetIntegerValueField(c, (CGEventField)51, w.window.windowNumber);
+        static auto place = (void (*)(CGEventRef, CGPoint))dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation"); // real ones know where in the window they are
+        if (place) place(c, CGPointMake([a num:@"x"], [a num:@"y"]));
         NSEvent *e = [NSEvent eventWithCGEvent:c];
         CFRelease(c);
         [NSApp postEvent:e atStart:NO];
@@ -78,6 +80,23 @@ void InstallTestOps(void) {
     NSData *d = [[[NSBitmapImageRep alloc] initWithCGImage:i] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     CGImageRelease(i);
     return @([d writeToFile:[a str:@"file"] atomically:YES]);
+  };
+  // The processes of macOS's own web engine that work for Drift (other apps have theirs).
+  o[@"test.webkit"] = ^id(Args *a) {
+    NSMutableSet *all = [NSMutableSet set];
+    void (^look)(NSView *) = ^(NSView *v) {
+      NSMutableArray *todo = [NSMutableArray arrayWithObject:v];
+      while (todo.count) {
+        NSView *x = todo.lastObject; [todo removeLastObject]; [todo addObjectsFromArray:x.subviews];
+        if (![x isKindOfClass:WKWebView.class]) continue;
+        for (NSString *k in @[ @"_webProcessIdentifier", @"_gpuProcessIdentifier" ]) if ([x respondsToSelector:NSSelectorFromString(k)]) [all addObject:[x valueForKey:k] ?: @0];
+        id pool = ((WKWebView *)x).configuration.processPool;
+        for (NSString *k in @[ @"_networkProcessIdentifier", @"_gpuProcessIdentifier" ]) if ([pool respondsToSelector:NSSelectorFromString(k)]) [all addObject:[pool valueForKey:k] ?: @0];
+      }
+    };
+    for (NSWindow *w in NSApp.windows) if (w.contentView) look(w.contentView);
+    [all removeObject:@0];
+    return all.allObjects;
   };
   o[@"test.panels"] = ^id(Args *a) { // the Mac's own Save and Open panels that are up now
     NSMutableArray *out = [NSMutableArray array];

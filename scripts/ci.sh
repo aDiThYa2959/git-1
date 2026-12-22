@@ -11,7 +11,7 @@ for r in json.load(sys.stdin):
 bash scripts/app.sh || exit 1
 # This Mac can build Drift but has an Intel chip, so it can't run it: it hands over the program.
 [ "$(uname -m)" = arm64 ] || { echo "<<<BIN Drift.bz2"; bzip2 -9 -c build/Drift.app/Contents/MacOS/Drift | base64 | fold -w 4000; echo "BIN>>>"; cp build/Drift.app/Contents/MacOS/Drift results/; exit 0; }
-node test/logic.mjs 2>&1 | grep -v "ExperimentalWarning\|trace-warnings" || true
+node test/url.mjs; node test/logic.mjs 2>&1 | grep -v "ExperimentalWarning\|trace-warnings" || true
 python3 -m http.server 8765 --bind 127.0.0.1 --directory test/pages >/dev/null 2>&1 & web=$!
 run() { # name, test script, seconds
   local data="$PWD/build/data-$1"

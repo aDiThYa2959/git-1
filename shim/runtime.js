@@ -88,7 +88,7 @@ g.atob = g.atob || ((s) => Buffer.from(String(s), 'base64').toString('latin1'));
 g.btoa = g.btoa || ((s) => Buffer.from(String(s), 'latin1').toString('base64'));
 g.structuredClone = g.structuredClone || ((v) => JSON.parse(JSON.stringify(v)));
 
-const { URL, URLSearchParams } = require('whatwg-url');
+const { URL, URLSearchParams } = require('./fast-url');
 g.URL = URL;
 g.URLSearchParams = URLSearchParams;
 

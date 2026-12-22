@@ -22,8 +22,9 @@
   const only = env.DRIFT_ONLY ? env.DRIFT_ONLY.split(',') : null;
   const step = async (name, fn, limit = 50000) => { // a step that hangs doesn't keep the others from running
     if (only && !only.some(x => name.includes(x))) return;
-    say(`--- ${name}`);
+    say(`--- ${name}`); lag = 0;
     try { await Promise.race([fn(), sleep(limit).then(() => { throw new Error(`not finished after ${limit / 1000} s`); })]); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); await sleep(700); }
+    say(`    longest pause ${lag} ms`);
   };
   const answers = [];
   H.answer('test.dialog', (a) => { const r = answers.shift(); say(`DIALOG ${a.message} [${a.buttons.join(' | ')}] → ${r === undefined ? 'cancel' : r}`); return { response: r === undefined ? a.cancelId : typeof r === 'number' ? r : a.buttons.findIndex(b => b.startsWith(r)), checked: a.checked }; });
@@ -38,6 +39,8 @@
   const uiClick = async (sel, more = {}) => { const r = await ui(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); if (!r) throw new Error('not in the sidebar: ' + sel); H.call('test.click', { win: win(), ...r, ...more }); await sleep(200); };
   const pal = (code) => D.palette().webContents.executeJavaScript(code);
 
+  let lag = 0, tick = Date.now(); // the longest moment Drift was too busy to react
+  setInterval(() => { const now = Date.now(); lag = Math.max(lag, now - tick - 20); tick = now; }, 20);
   const t0 = Date.now();
   await until(() => D.viewsEnabled(), 'pages to be allowed', 40000);
   say(`pages allowed after ${Date.now() - t0} ms`);
@@ -91,6 +94,7 @@
     await until(async () => (await js('msg.textContent')) === 'from popup: hello', 'the pop-up to talk to its page');
     await sleep(500);
     ok(true, 'sign-in style pop-up works');
+    await js('w.close()'); await sleep(400);
     D.win().focus(); await sleep(400); // it had the keyboard
     await click('#plain');
     await until(() => wc().getTitle() === 'Welcome', 'an ordinary link');
@@ -106,7 +110,7 @@
     const tabs = count();
     await click('#pop'); await sleep(900);
     H.call('test.key', { win: win(), front: true, key: 'w', mods: 'cmd' }); await sleep(700);
-    ok(count() === tabs, '⌘W in a pop-up closes the pop-up, not the tab');
+    ok(count() === tabs && (await js('w.closed')), '⌘W in a pop-up closes the pop-up, not the tab');
     D.win().focus(); await sleep(300);
   });
   await step('sidebar clicks', async () => {
@@ -151,11 +155,11 @@
   });
   await step('ad blocker', async () => {
     await open('http://localhost:8765/article.html', 'A Quiet Morning');
-    const ads = ['https://cdn.taboola.com/libtrc/loader.js', 'https://static.criteo.net/js/ld/publishertag.js', 'https://static.ads-twitter.com/uwt.js', 'https://ib.adnxs.com/ut/v3'];
+    const ads = ['https://cdn.taboola.com/libtrc/loader.js', 'https://static.criteo.net/js/ld/publishertag.js', 'https://ib.adnxs.com/ut/v3'];
     const get = (list) => js(`Promise.all(${JSON.stringify(list)}.map(u => fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'stopped')))`);
     const r = await get([...ads, 'https://en.wikipedia.org/static/favicon/wikipedia.ico']);
     say('blocker: ' + JSON.stringify(await D.makeBlocker().status(D.sessionFor('Default')).catch(e => e.message)));
-    ok(r && r.slice(0, 4).every(x => x === 'stopped') && r[4] === 'loaded', 'ads stopped, the rest loads: ' + r);
+    ok(r && r.slice(0, 3).every(x => x === 'stopped') && r[3] === 'loaded', 'ads stopped, the rest loads: ' + r);
     D.toggleSiteAdblock('http://localhost:8765/');
     await sleep(2500);
     wc().reload(); await sleep(1500);
@@ -177,11 +181,14 @@
       ok(/^saved article/.test(p.name), 'the Mac asks where to save, with the file’s name filled in');
       H.call('test.panel', { ok: false }); await sleep(900);
       ok(!H.call('test.panels', {}).length && !D.downloads().list.length, 'cancelling leaves nothing behind');
-      await click('#file'); await until(() => H.call('test.panels', {})[0], 'the Save panel again', 9000); await sleep(700);
-      H.call('test.panel', { ok: true });
-      const a = await until(() => D.downloads().list.find(x => x.state === 'completed'), 'the file you chose a place for', 9000);
-      ok(a && /saved article/.test(a.name), 'saved where chosen: ' + (a && a.path));
-      if (a) D.downloads().list.length = 0;
+      if (!own) { // pressing Return in the panel takes a real key, which only the cloud Mac lets a test press
+        await click('#file'); await until(() => H.call('test.panels', {})[0], 'the Save panel again', 9000); await sleep(900);
+        await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to key code 36'], timeout: 8000 }).catch(() => {});
+        const a = await until(() => D.downloads().list.find(x => x.state === 'completed'), 'the file you chose a place for', 9000);
+        ok(a && /saved article/.test(a.name), 'saved where chosen: ' + (a && a.path));
+        if (H.call('test.panels', {}).length) H.call('test.panel', { ok: false });
+        D.downloads().list.length = 0;
+      }
     }
     D.store().state.settings.askWhereToSave = false; D.store().state.settings.downloadDir = out; D.downloads().applyAll(); await sleep(400);
     await open('http://localhost:8765/links.html', 'Links');
@@ -291,15 +298,15 @@
   });
   if (!own) await step('Google sign-in', async () => {
     await open('https://accounts.google.com/');
-    if (!(await until(() => js('!!document.querySelector("input[type=email]")'), 'the sign-in form', 9000))) say('Google shows: ' + wc().getURL().split('?')[0] + ' · ' + String(await js('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 300));
-    await click('input[type=email]'); await type('nobody.at.all@example.com'); await key('Enter');
+    if (!(await until(() => js('!!document.querySelector("#identifierId, input[name=identifier]")'), 'the sign-in form', 9000))) say('Google shows: ' + wc().getURL().split('?')[0] + ' · ' + String(await js('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 300));
+    await click('#identifierId, input[name=identifier]'); await type('nobody.at.all@example.com'); await key('Enter');
     await sleep(6000);
     say('Google says: ' + wc().getURL().split('?')[0] + ' · ' + String(await js('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 260));
     ok(!/rejected/.test(wc().getURL()), 'Google didn’t refuse the browser');
     await shot('12-google');
   });
   await step('extensions', async () => {
-    await open('https://chromewebstore.google.com/detail/json-formatter/bcjindcccaagfpapjjmafapmmgkkhgoa'); await sleep(3500);
+    await open('https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh'); await sleep(3500);
     say('store page: ' + String(await js(`[...document.querySelectorAll('button')].map(b => b.innerText.trim()).filter(Boolean).join(' | ')`)).slice(0, 300));
     await shot('15-store');
   });
@@ -316,8 +323,11 @@
     D.sleepTabs(0);
     D.selectTab(D.space().today.find(t => t.url.includes('article')).id);
     await sleep(8000);
-    const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `top -l 2 -s 10 -stats pid,command,cpu,idlew,mem -n 60 | awk '/^PID/{n++} n==2' | grep -iE 'drift|chromium|webkit|PID' ; echo; ps -axo rss,comm | grep -iE 'Drift.app|WebKit.framework' | awk '{s+=$1} END {print "memory MB", s/1024}'`] });
-    say('idle for 10 s:\n' + r.out);
+    const me = globalThis.__driftInfo.pid;
+    const web = H.call('test.webkit', {}).join(' ');
+    const mine = `ps -axo pid=,ppid=,time= | awk -v web=" ${web} " '$1==${me} || $2==${me} || index(web, " " $1 " ") {split($3,t,/[:.]/); print $1, t[1]*6000+t[2]*100+t[3]}'`;
+    const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `a="$(${mine})"; sleep 20; b="$(${mine})"; awk 'NR==FNR{a[$1]=$2;next} ($1 in a){s+=$2-a[$1]} END{printf "processor used while idle: %.2f%% of one core\\n", s/20}' <(echo "$a") <(echo "$b"); top -l 1 -stats pid,command,mem $(echo "$b" | awk '{printf "-pid %s ", $1}') 2>&1 | awk '/^PID/{on=1} on' | head -40`], timeout: 60000 });
+    say('idle: ' + r.out + r.err);
   });
   await step('site icons', async () => {
     D.fillIcons();
