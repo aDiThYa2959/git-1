@@ -49,12 +49,11 @@ class EngineVault {
     await this.refresh();
     return added;
   }
-  // CSV in the format Apple Passwords, Chrome and 1Password import.
-  async toCsv() {
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [];
-    for (const e of this.entries) rows.push([hostOf(e.origin), e.origin + '/', e.username, await this.reveal(e.id), ''].map(q).join(','));
-    return ['Title,URL,Username,Password,Notes', ...rows].join('\n') + '\n';
+  // Writes all of them to a CSV file that Apple Passwords, Chrome and 1Password can import.
+  async exportTo(file) {
+    const s = this.sessions()[0][1];
+    const r = await s.service('ac_passwords_export', { path: file });
+    if (r.status && !/success|inProgress|notStarted/i.test(r.status)) throw new Error(r.status);
   }
 }
 module.exports = { EngineVault, hostOf };

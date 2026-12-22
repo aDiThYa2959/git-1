@@ -128,7 +128,6 @@ const tests = {
     await D.wait(() => D.t.loginStore().list().length === 1);
     const r = await D.query('palette:query', 'passwords: ', D.t.palette().view);
     ok(r.length === 1 && r[0].kind === 'password', 'listed in the command bar');
-    D.dialogs.push('Continue');
     D.t.paletteSubmit({ result: r[0] });
     await D.wait(() => D.clipboard === 's3cret');
   },

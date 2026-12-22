@@ -122,7 +122,7 @@ class TabContents extends Contents {
   _settle(error) { for (const w of this.waiting.splice(0)) { if (error) w.reject(error); else w.resolve(); } }
   _start() {
     if (this.tab || this.web || this.gone || !this.want) return;
-    if (!this.session.profile) { this.session.ready.then(() => this._start(), (e) => this._settle(e)); return; }
+    if (!this.session.alive()) { this.session.load().then(() => this._start(), (e) => this._settle(e)); return; }
     const { url } = this.want;
     this.want = null;
     TabContents.making++;
@@ -268,7 +268,10 @@ const titled = (c, title) => { if (title && title !== c.s.title) { c.s.title = t
 const loading = (c, v) => {
   if (v === c.s.loading) return;
   c.s.loading = v;
-  if (v) { c.failing = ''; c._clearError(); c.emit('did-start-loading'); } else { c.emit('did-stop-loading'); c._settle(); }
+  if (v) { c.failing = ''; c._clearError(); c.emit('did-start-loading'); return; }
+  if (c.tab) { const i = c.op('info'); if (i) { nav(c, i.url); titled(c, i.title); } } // a page that came back from the Back button says nothing by itself
+  c.emit('did-stop-loading');
+  c._settle();
 };
 const sound = (c, audible) => {
   if (audible === c.s.audible) return;
@@ -279,6 +282,7 @@ const sound = (c, audible) => {
 at('url', (c, e) => nav(c, e.url));
 at('title', (c, e) => titled(c, e.title));
 at('loading', (c, e) => loading(c, !!e.loading));
+at('committed', (c) => { const i = c.op('info'); if (i) { nav(c, i.url); titled(c, i.title); } });
 at('navigationState', (c, e) => { c.s.back = !!e.canGoBack; c.s.forward = !!e.canGoForward; if (!c.s.loading) c.emit('did-stop-loading'); });
 at('favicon', (c, e) => { if (e.url) c.emit('page-favicon-updated', evt(), [e.url]); });
 at('audio', (c, e) => { c.s.muted = !!e.muted; sound(c, !!e.audible); });

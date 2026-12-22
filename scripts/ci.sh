@@ -26,10 +26,10 @@ run() { # name, test script, seconds
   grep -aE "^DRIFT|^  *[0-9].*(Drift|Chromium|WebKit)|^memory MB" "results/$1.log" | uniq | cut -c1-900 | head -260
   echo "--- other output"; grep -avE "^DRIFT|^\s*$" "results/$1.log" | cut -c1-260 | sort | uniq -c | sort -rn | head -25
 }
-run main test/mac.js 330
+run main test/mac.js 400
 run movein test/movein.js 90
 echo "=== installer"
-rm -rf build/pack; bash scripts/pack.sh build/pack >/dev/null && ( cd build/pack/Drift && HOME="$PWD/../home" && mkdir -p "$HOME/Library/Application Support" "$HOME/.Trash" "$HOME/Applications" && DRIFT_DEST="$HOME/Applications" DRIFT_NO_OPEN=1 bash install.sh 2>&1 | tail -12; ls "$HOME/Applications"; du -sh "$HOME/Applications/Drift.app" )
+rm -rf build/pack; bash scripts/pack.sh build/pack >/dev/null && ( cd build/pack/Drift && HOME="$PWD/../home" && mkdir -p "$HOME/Library/Application Support" "$HOME/.Trash" "$HOME/Applications" && DRIFT_DEST="$HOME/Applications" DRIFT_NO_OPEN=1 bash install.sh 2>&1 | tail -12; [ -f "$HOME/Library/Application Support/Drift/install-problem.log" ] && head -c 3000 "$HOME/Library/Application Support/Drift/install-problem.log"; ls "$HOME/Applications"; du -sh "$HOME/Applications/Drift.app" )
 kill $web 2>/dev/null
 echo "=== sizes"; du -sh build/Drift.app build/data-main/Engine 2>/dev/null; du -sh build/data-main/Engine/* build/data-main/Engine/Default/* 2>/dev/null | sort -rh | head -14
 for f in results/*.png; do [ -f "$f" ] && bash scripts/show.sh "$(basename "$f" .png)" "$f"; done

@@ -37,7 +37,7 @@ id EngineCall(NSString *target, uint64_t ident, NSDictionary *args) {
   id v = Parsed(out);
   if (out) ardia_bridge_free(out);
   // A tab that closed a moment ago is normal; anything else is worth knowing about.
-  if (s != ARDIA_BRIDGE_OK) { if (s != ARDIA_BRIDGE_UNKNOWN_TAB) Log(@"%@", Problem(s, target, args)); return nil; }
+  if (s != ARDIA_BRIDGE_OK) { if (s != ARDIA_BRIDGE_UNKNOWN_TAB && ![args[@"op"] isEqual:@"info"]) Log(@"%@", Problem(s, target, args)); return nil; }
   id value = [v isKindOfClass:NSDictionary.class] ? v[@"value"] : nil;
   return value == NSNull.null ? nil : value;
 }

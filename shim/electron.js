@@ -27,7 +27,7 @@ class App extends EventEmitter {
   setAsDefaultProtocolClient(scheme) { call('app.setDefault', { scheme }); return true; }
 }
 const app = new App();
-const ready = start('engine', { op: 'loadProfile', directory: 'Default' }).then(({ profile }) => { profiles.set('Default', profile); });
+const ready = start('engine', { op: 'loadProfile', directory: 'Default' }).then(({ profile }) => { profiles.set('Default', profile); defaultLoaded(); });
 on('app.activate', () => app.emit('activate'));
 on('engine.reopen', () => app.emit('activate'));
 on('app.quitting', () => app.emit('before-quit', evt()));
@@ -39,42 +39,68 @@ on('engine.openUrls', ({ urls }) => { for (const u of urls || []) app.emit('open
 const profiles = new Map(); // folder -> engine profile id
 const folderOf = (partition) => (partition === 'persist:drift' ? 'Default' : String(partition).replace(/^persist:/, ''));
 const sessions = new Map();
+// The engine unloads a profile once it has no tabs left, which saves memory and power. So a
+// session loads its profile whenever it's needed, and holds on to it only while it's being used.
 class Session extends EventEmitter {
   constructor(partition) {
     super();
     this.partition = partition;
     this.isPrivate = !String(partition).startsWith('persist:');
     this.folder = this.isPrivate ? '' : folderOf(partition);
-    this.store = this.folder || 'private';
-    this.profile = this.isPrivate ? 0 : profiles.get(this.folder) || 0;
-    this.dir = this.folder;
-    this.ready = this.profile ? Promise.resolve(this.profile) : this._load();
-    this.ready.then((id) => { this.profile = id; this.prepare(); }, (e) => console.error('profile', this.partition, e));
+    this.store = this.folder || 'private'; // WebKit's side of the same profile
+    this.profile = 0;
+    this.loading = null;
+    this.uses = 0;
+    this.holder = 0;
     this.webRequest = { onCompleted: () => {}, onErrorOccurred: () => {}, onBeforeRequest: () => {}, onHeadersReceived: () => {} };
     this.cookies = {
       get: () => Promise.resolve([]), remove: () => Promise.resolve(), flushStore: () => Promise.resolve(),
       set: (c) => this.importCookies([c]).then(() => {}),
     };
   }
-  async _load() { // the engine unloads a profile nobody uses, so the window takes it on straight away
+  // The engine's number for the profile, or 0 if it isn't loaded now.
+  alive() {
+    if (this.profile && !call('profile', { profile: this.profile, op: 'info' })) this.profile = 0;
+    return this.profile;
+  }
+  load() {
+    if (this.alive()) return Promise.resolve(this.profile);
+    this.loading = this.loading || this._load().finally(() => { this.loading = null; });
+    return this.loading;
+  }
+  get ready() { return this.load(); }
+  async _load() {
     await ready;
-    if (this.isPrivate) {
-      const { profile } = await start('profile', { profile: profiles.get('Default'), op: 'offTheRecord' });
-      call('window', { window: mainWindow.engine, op: 'prepareProfile', profile });
-      return profile;
-    }
-    const { profile } = await start('engine', { op: 'loadProfile', directory: this.folder });
-    call('window', { window: mainWindow.engine, op: 'prepareProfile', profile });
-    profiles.set(this.folder, profile);
-    return profile;
+    if (this.isPrivate) this.profile = (await start('profile', { profile: profiles.get('Default'), op: 'offTheRecord' })).profile;
+    else if (this.folder === 'Default') this.profile = profiles.get('Default');
+    else this.profile = (await start('engine', { op: 'loadProfile', directory: this.folder })).profile;
+    this._hold();
+    if (Session.prepare) Session.prepare(this);
+    return this.profile;
   }
-  prepare() { if (Session.prepare) Session.prepare(this); }
+  _hold() { // a window that's never shown keeps the profile loaded; the main one does that for Default
+    if (this.holder || this.isPrivate || this.folder === 'Default') return;
+    this.holder = call('win.holder', { profile: this.profile });
+    this._letGo();
+  }
+  _letGo() {
+    clearTimeout(this.letGo);
+    this.letGo = setTimeout(() => {
+      if (this.uses) return;
+      const w = this.holder;
+      this.holder = 0;
+      if (w) call('window', { window: w, op: 'close' });
+    }, 30000);
+  }
+  async use(fn) {
+    this.uses++;
+    try { const id = await this.load(); this._hold(); return await fn(id); } finally { this.uses--; if (this.holder) this._letGo(); }
+  }
   // One of the engine's own services (see chrome/browser/ardia), for this profile.
-  async service(name, args) {
-    await this.ready;
-    return start('service', { name, profile: `${info.userData}/Engine/${this.folder || 'Default'}`, json: JSON.stringify({ ...args, ...(this.isPrivate ? { offTheRecord: true } : {}) }) }).then(r => JSON.parse(r || '{}'));
+  service(name, args) {
+    return this.use(() => start('service', { name, profile: `${info.userData}/Engine/${this.folder || 'Default'}`, json: JSON.stringify({ ...args, ...(this.isPrivate ? { offTheRecord: true } : {}) }) })).then(r => JSON.parse(r || '{}'));
   }
-  op(op, args) { return this.profile ? call('profile', { profile: this.profile, op, ...args }) : undefined; }
+  op(op, args) { return this.alive() ? call('profile', { profile: this.profile, op, ...args }) : undefined; }
   // Adds cookies without touching newer ones the engine already has. Resolves with how many.
   async importCookies(list) {
     let n = 0;
@@ -97,8 +123,7 @@ class Session extends EventEmitter {
   // Everything one site has stored: cookies, saved data, caches.
   clearSite(origin) { return this.service('ac_site_data_clear', { origin }); }
   async clearStorageData() {
-    await this.ready;
-    await start('profile', { profile: this.profile, op: 'clearBrowsingData', types: ['siteData', 'cache'], sinceMs: 0 });
+    await this.use((id) => start('profile', { profile: id, op: 'clearBrowsingData', types: ['siteData', 'cache'], sinceMs: 0 }));
     await start('web.clear', { store: this.store }).catch(() => {});
   }
   clearCache() { return Promise.resolve(); }
@@ -129,6 +154,9 @@ class WebContentsView {
   setBackgroundColor(color) { if (!this.webContents.gone) call('view.color', { view: this.view, color }); }
 }
 
+// The main window belongs to the Default profile, which stays loaded for as long as Drift runs.
+function defaultLoaded() { if (mainWindow.engine && profiles.get('Default')) call('window', { window: mainWindow.engine, op: 'prepareProfile', profile: profiles.get('Default') }); }
+
 const windows = new Map(); // native window id -> BrowserWindow
 class BrowserWindow extends EventEmitter {
   constructor(o) {
@@ -140,7 +168,7 @@ class BrowserWindow extends EventEmitter {
     });
     this.id = w.win;
     this.engine = w.engine; // the engine's window: its tabs can be shown in this one
-    if (!mainWindow.engine) mainWindow.engine = w.engine;
+    if (!mainWindow.engine) { mainWindow.engine = w.engine; defaultLoaded(); }
     windows.set(this.id, this);
     this.webContents = new UiContents({ opaque: !o.vibrancy });
     call('win.ui', { win: this.id, view: this.webContents.view });

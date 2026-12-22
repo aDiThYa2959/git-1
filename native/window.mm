@@ -379,6 +379,12 @@ static NSComparisonResult OnTop(__kindof NSView *x, __kindof NSView *y, void *to
 void InstallWindowOps(void) {
   auto o = Ops();
   o[@"win.new"] = ^id(Args *a) { DriftWindow *w = [[DriftWindow alloc] initWithArgs:a]; return @{ @"win" : @(w.ident), @"engine" : @(w.engine) }; };
+  o[@"win.holder"] = ^id(Args *a) { // see Session in shim/electron.js; never shown
+    uint64_t w = 0;
+    if (ardia_bridge_window_create(0, 0, 200, 200, &w) != ARDIA_BRIDGE_OK) return @0;
+    EngineCall(@"window", w, @{ @"op" : @"setActiveProfile", @"profile" : @([a num:@"profile"]) });
+    return @(w);
+  };
   o[@"win.ui"] = ^id(Args *a) { [Win(a) useUI:(DriftUI *)V(a)]; return nil; };
   o[@"win.info"] = ^id(Args *a) {
     DriftWindow *w = Win(a);

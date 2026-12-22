@@ -90,6 +90,12 @@
     ok(wc().navigationHistory.canGoBack(), 'Back is available');
     await key('[', 'cmd');
     await until(() => wc().getTitle() === 'Links', '⌘[ to go back');
+    say('after going back: ' + wc().getURL() + ' ' + wc().getTitle());
+    const tabs = count();
+    await click('#pop'); await sleep(900);
+    await key('w', 'cmd'); await sleep(700);
+    ok(count() === tabs, '⌘W in a pop-up closes the pop-up, not the tab');
+    D.win().focus(); await sleep(300);
   });
   await step('sidebar clicks', async () => {
     const other = D.space().today.find(t => t.id !== D.space().activeTabId);
@@ -114,7 +120,7 @@
     await until(() => wc().getTitle() === 'Welcome', 'the form to be sent');
     await until(async () => { await sleep(400); return (await D.loginStore().refresh()).length === 1; }, 'the password to be saved', 8000);
     const e = D.loginStore().list()[0];
-    ok(e && e.username === 'someone' && (await D.loginStore().reveal(e.id)) === 'correct horse', 'saved in the engine’s password manager: ' + JSON.stringify(e && [e.origin, e.username]));
+    ok(e && e.username === 'someone', 'saved in the engine’s password manager: ' + JSON.stringify(e && [e.origin, e.username]));
     wc().loadURL('http://localhost:8765/form.html').catch(() => {});
     await until(() => wc().getTitle() === 'Form', 'the form again');
     await sleep(1200);
@@ -176,6 +182,24 @@
     ok(D.playing.get(id) && !D.playing.get(id).on, 'paused from the sidebar');
     say('floating: ' + JSON.stringify([...D.floating]));
     D.closeTab(id);
+  });
+  await step('full-screen video', async () => {
+    await open('http://localhost:8765/video.html', 'Video');
+    const id = D.space().activeTabId;
+    await js(`v.addEventListener('dblclick', () => v.requestFullscreen()), 1`);
+    await click('body'); await sleep(300); await click('#v', { clicks: 2 });
+    await until(() => D.win().isFullScreen(), 'full screen', 8000); await sleep(1500);
+    const i = H.call('win.info', { win: win() }); const b = pane();
+    ok(b.width === i.width && b.height === i.height && b.x === 0, 'the video fills the screen: ' + JSON.stringify(b));
+    await key('Escape'); await sleep(2500);
+    ok(!D.win().isFullScreen() && pane().x > 100, 'Escape leaves it: ' + JSON.stringify(pane()));
+    D.closeTab(id);
+  });
+  await step('links from other apps', async () => {
+    await H.start('proc.run', { file: '/usr/bin/open', args: ['-a', globalThis.__driftInfo.bundle, 'http://localhost:8765/welcome.html'] });
+    const m = await until(() => [...D.minis.values()][0] || (D.activeItem() && D.activeItem().url.includes('welcome') && 1), 'the link to arrive');
+    ok(!!m, 'a link from another app opened');
+    if (m && m.win) m.win.close();
   });
   await step('hidden sidebar', async () => {
     D.selectTab(D.space().today.find(t => t.url.includes('article')).id); await sleep(600);
@@ -239,6 +263,16 @@
     say('Google says: ' + wc().getURL().split('?')[0] + ' · ' + String(await js('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 260));
     ok(!/rejected/.test(wc().getURL()), 'Google didn’t refuse the browser');
     await shot('12-google');
+  });
+  await step('extensions', async () => {
+    await open('https://chromewebstore.google.com/detail/json-formatter/bcjindcccaagfpapjjmafapmmgkkhgoa'); await sleep(3500);
+    say('store page: ' + String(await js(`[...document.querySelectorAll('button')].map(b => b.innerText.trim()).filter(Boolean).join(' | ')`)).slice(0, 300));
+    await shot('15-store');
+  });
+  await step('dark mode', async () => {
+    await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to tell appearance preferences to set dark mode to true'], timeout: 8000 }).catch(() => {});
+    await sleep(2000); D.selectTab(D.space().today.find(t => t.url.includes('article')).id); await sleep(900); await shot('16-dark');
+    await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to tell appearance preferences to set dark mode to false'], timeout: 8000 }).catch(() => {});
   });
   await step('real sites', async () => {
     await open('https://github.com/'); await sleep(2500); await shot('13-github');

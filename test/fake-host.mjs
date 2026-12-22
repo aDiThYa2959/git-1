@@ -80,7 +80,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
       if (['close', 'setActedFullScreen', 'setActiveProfile', 'prepareProfile'].includes(a.op)) return null;
       throw new Error('no window op ' + a.op);
     },
-    profile: (a) => { if (a.op === 'loadComponentExtension') return 'ublockid'; if (a.op === 'setFlag') return null; throw new Error('no profile op ' + a.op); },
+    profile: (a) => { if (a.op === 'loadComponentExtension') return 'ublockid'; if (a.op === 'setFlag') return null; if (a.op === 'info') return { directory: 'x' }; throw new Error('no profile op ' + a.op); },
     engine: (a) => { (D.engineCalls = D.engineCalls || []).push(a); if (a.op === 'setPageScript') D.pageScript = a.script; return null; },
   };
   const engineLater = {
@@ -151,7 +151,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     'dialog.boxNow': (a) => boxAnswer(a),
     'menu.set': (a) => { D.bar = a.items; },
     'win.new': (a) => { const w = { id: ++last, engine: ++lastEngineWindow, args: a, visible: false, full: false, zoomed: false, x: a.x ?? 50, y: a.y ?? 60, width: a.width, height: a.height, order: [], buttons: true }; D.windows.set(w.id, w); return { win: w.id, engine: w.engine }; },
-    'win.ui': (a) => { D.windows.get(a.win).ui = a.view; }, 'win.info': (a) => { const w = D.windows.get(a.win); return { x: w.x, y: w.y, width: w.width, height: w.height, normal: { x: w.x, y: w.y, width: w.width, height: w.height }, full: w.full, minimized: false, zoomed: w.zoomed, visible: w.visible, number: w.id }; },
+    'win.holder': () => { D.holders = (D.holders || 0) + 1; return ++lastEngineWindow; }, 'win.ui': (a) => { D.windows.get(a.win).ui = a.view; }, 'win.info': (a) => { const w = D.windows.get(a.win); return { x: w.x, y: w.y, width: w.width, height: w.height, normal: { x: w.x, y: w.y, width: w.width, height: w.height }, full: w.full, minimized: false, zoomed: w.zoomed, visible: w.visible, number: w.id }; },
     'win.show': (a) => { const w = D.windows.get(a.win); w.visible = true; later(() => tell('win', { win: a.win, name: 'focus' })); }, 'win.hide': (a) => { D.windows.get(a.win).visible = false; }, 'win.focus': (a) => { later(() => tell('win', { win: a.win, name: 'focus' })); },
     'win.close': (a) => { later(() => { if (D.ask('win.close', { win: a.win })) { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); } }); },
     'win.closeOther': () => false, 'win.destroy': (a) => { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); },

@@ -2412,7 +2412,7 @@ async function moveIn({ again = false } = {}) {
   store.saveNow();
   await dialog.showMessageBox(win, { type: 'info', message: 'Your sign-ins are in Drift', detail: lines.join('\n') });
 }
-const blockerReady = async (profile) => { const s = sessionFor(profile); await s.ready; return s.blockerReady; };
+const blockerReady = async (profile) => { const s = sessionFor(profile); await s.load(); return s.blockerReady; };
 
 // Arc's logins only fill gaps: the engine never replaces a cookie by an older one, and a site you
 // reset here is left alone.
@@ -2594,7 +2594,7 @@ function startBlocker(s) { return makeBlocker().add(s, blockerWants(s)).catch(e 
 let blockerTimer = null;
 function updateBlocker() { // several changes in a row are sent as one
   clearTimeout(blockerTimer);
-  return new Promise((resolve) => { blockerTimer = setTimeout(() => { Promise.all([...sessions.values()].map(startBlocker)).then(resolve); }, 50); });
+  return new Promise((resolve) => { blockerTimer = setTimeout(() => { Promise.all([...sessions.values()].filter(s => s.alive()).map(startBlocker)).then(resolve); }, 50); }); // the others hear it when they're next loaded
 }
 async function setupAdblock() { if (S().settings.adblock || blocker) await updateBlocker(); }
 
@@ -2828,10 +2828,8 @@ function clearClipboardLater(secret, ms = 30000) {
 async function copyPassword(id) {
   const entry = loginStore && loginStore.get(id);
   if (!entry) return;
-  const host = hostOf(entry.origin);
-  if (!(await confirmIdentity(`copy your ${host} password`, `Copy the password for ${host}?`))) return;
-  const password = await loginStore.reveal(id).catch(() => '');
-  if (!password) { toast('Couldn’t read that password'); return; }
+  const password = await loginStore.reveal(id).catch(() => ''); // macOS asks for Touch ID or your password first
+  if (!password) return;
   clipboard.writeText(password);
   toast('Password copied. The clipboard clears in 30 seconds.');
   clearClipboardLater(password);
@@ -2849,14 +2847,13 @@ async function deletePassword(id) {
 async function exportPasswords() {
   await loginStore.refresh();
   if (!loginStore.list().length) { toast('No saved passwords to export'); return; }
-  if (!(await confirmIdentity('export your saved passwords', 'Export all saved passwords to a file?'))) return;
   const r = await dialog.showSaveDialog(win, {
     title: 'Export Passwords',
     defaultPath: path.join(app.getPath('desktop'), 'Drift Passwords.csv'),
     filters: [{ name: 'CSV', extensions: ['csv'] }],
   });
   if (r.canceled || !r.filePath) return;
-  fs.writeFileSync(r.filePath, await loginStore.toCsv(), { mode: 0o600 });
+  try { await loginStore.exportTo(r.filePath); } catch (e) { if (!/reauth|cancel/i.test(e.message)) toast('Couldn’t export the passwords'); return; } // macOS asks for Touch ID first
   dialog.showMessageBox(win, {
     type: 'warning',
     message: 'Passwords exported',

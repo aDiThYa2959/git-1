@@ -5,20 +5,19 @@
 const OFF = '/^(?:drift-blocking-off|)/'; // matches every address: blocking switched off
 
 class Blocker {
-  constructor({ folder, open, close, evaluate }) { this.folder = folder; this.open = open; this.close = close; this.evaluate = evaluate; this.loaded = new Map(); }
+  constructor({ folder, open, close, evaluate }) { this.folder = folder; this.open = open; this.close = close; this.evaluate = evaluate; this.loaded = new Map(); /* profile → uBlock's id there */ }
 
   // Loads it into a profile. `want` = { on, sites }: whether it's on, and sites to leave alone.
   async add(session, want) {
-    await session.ready;
-    if (!this.loaded.has(session)) this.loaded.set(session, Promise.resolve(session.op('loadComponentExtension', { path: this.folder })));
-    const id = await this.loaded.get(session);
-    if (!id) throw new Error('uBlock Origin did not load');
-    return this.tell(session, want);
+    return session.use(async (profile) => {
+      if (!this.loaded.has(profile)) this.loaded.set(profile, session.op('loadComponentExtension', { path: this.folder }));
+      const id = this.loaded.get(profile);
+      if (!id) { this.loaded.delete(profile); throw new Error('uBlock Origin did not load'); }
+      return this.tell(session, id, want);
+    });
   }
 
-  async tell(session, want) {
-    const id = await this.loaded.get(session);
-    if (!id) return false;
+  async tell(session, id, want) {
     const list = [...want.sites, ...(want.on ? [] : [OFF])];
     // While the engine is still settling its extensions, one can be loaded a second time, which
     // cuts off the page that was talking to it. A new page then works.
