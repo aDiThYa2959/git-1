@@ -251,6 +251,7 @@
     const r = await H.start('proc.run', { file: '/bin/bash', args: ['-c', `top -l 2 -s 10 -stats pid,command,cpu,idlew,mem -n 60 | awk '/^PID/{n++} n==2' | grep -iE 'drift|chromium|webkit|PID' ; echo; ps -axo rss,comm | grep -iE 'Drift.app|WebKit.framework' | awk '{s+=$1} END {print "memory MB", s/1024}'`] });
     say('idle for 10 s:\n' + r.out);
   });
+  await step('leave something for the next test', async () => { await open('http://localhost:8765/article.html', 'A Quiet Morning'); await js('localStorage.setItem("kept", "yes")'); await sleep(1500); });
   D.store().saveNow();
   say('DONE');
   H.call('app.quit', {});

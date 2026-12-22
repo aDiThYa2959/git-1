@@ -233,6 +233,7 @@ class TabContents extends Contents {
   callFrame(frame, kind, data) { if (this.tab) this.op('callFrame', { frame, kind, json: JSON.stringify(data === undefined ? null : data) }); }
   chromeCommand(command) { return this.tab ? this.op('executeChromeCommand', { command }) : false; }
   savePage() { this.chromeCommand(35004); return Promise.resolve(); }
+  print() { if (this.web) call('web.print', { page: this.page }); else this.chromeCommand(35003); }
   downloadURL(url) { this.executeJavaScript(`(() => { const a = document.createElement('a'); a.href = ${JSON.stringify(url)}; a.download = ''; document.documentElement.append(a); a.click(); a.remove(); })()`); }
   isDevToolsOpened() { return this.s.devtools; }
   toggleDevTools() { if (this.web) call('web.inspect', { page: this.page }); else this.op(this.s.devtools ? 'closeDevTools' : 'showDevTools'); }

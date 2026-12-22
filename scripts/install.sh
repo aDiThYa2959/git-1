@@ -53,6 +53,9 @@ mv "$new" "$dest/Drift.app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/Drift.app" >/dev/null 2>&1 || true
 
 mkdir -p "$data"
+# The earlier Drift's caches (copies of web files, not your data) aren't used any more.
+find "$data" -maxdepth 3 -type d \( -name Cache -o -name "Code Cache" -o -name GPUCache -o -name DawnGraphiteCache -o -name DawnWebGPUCache -o -name GrShaderCache -o -name ShaderCache -o -name GraphiteDawnCache -o -name WidevineCdm \) -not -path "$data/Engine/*" -prune -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$data/Theater" "$data/adblock-engine.bin"
 [ -f arc-data.json ] && cp arc-data.json "$data/import-on-launch.json" # brought in once; ignored if it already was
 say "Done. Drift is in $dest."
 echo "  Your spaces, favorites, tabs and colours are kept. The first time it opens, Drift offers to bring"

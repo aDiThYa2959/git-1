@@ -191,6 +191,14 @@ void InstallStreamOps(void) {
     if ([i respondsToSelector:s]) { void (*f)(id, SEL) = (void (*)(id, SEL))[i methodForSelector:s]; f(i, s); }
     return nil;
   };
+  o[@"web.print"] = ^id(Args *a) {
+    WKWebView *w = P(a).web;
+    if (!w.window) return nil;
+    NSPrintOperation *op = [w printOperationWithPrintInfo:NSPrintInfo.sharedPrintInfo];
+    op.view.frame = w.bounds;
+    [op runOperationModalForWindow:w.window delegate:nil didRunSelector:NULL contextInfo:NULL];
+    return nil;
+  };
   o[@"web.sleep"] = ^id(Args *a) {
     StreamPage *p = P(a);
     if (!p.web.URL || p.web.fullscreenState != WKFullscreenStateNotInFullscreen) return @NO;

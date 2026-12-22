@@ -1271,6 +1271,7 @@ const COMMANDS = [
   { id: 'toggle-ask-downloads', title: 'Ask Where to Save Downloads On/Off' },
   { id: 'choose-download-folder', title: 'Choose Download Folder…' },
   { id: 'save-page', title: 'Save Page As…' },
+  { id: 'print', title: 'Print…', key: 'P' },
   { id: 'toggle-site-adblock', title: 'Ad Blocker for This Site On/Off' },
   { id: 'theater', title: 'Best Picture for This Site (Safari’s Video Engine) On/Off' },
   { id: 'open-in-safari', title: 'Open Page in Safari' },
@@ -1471,6 +1472,7 @@ async function fetchSuggestions(text) {
 // Commands (menu, shortcuts and the command bar all land here)
 function runCommand(id) {
   const fw = BrowserWindow.getFocusedWindow();
+  if (id === 'close-tab' && !fw && engine.call('win.closeOther', {})) return;
   if (fw && fw !== win) {
     const m = [...minis.values()].find(x => x.win === fw);
     if (m) { if (runMiniCommand(m, id)) return; }
@@ -1618,6 +1620,7 @@ function runCommand(id) {
       return;
     }
     case 'save-page': return savePage();
+    case 'print': if (wc) wc.print(); return;
     case 'toggle-site-adblock': {
       if (!it || !isWebUrl(it.url)) return;
       const off = toggleSiteAdblock(it.url, wc);
@@ -1716,6 +1719,7 @@ const SHORTCUTS = [
   ['prev-space', 'Previous Space', 'CmdOrCtrl+Alt+Left'],
   ['devtools', 'Developer Tools', isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I'],
   ['open-mini', 'New Small Window', 'CmdOrCtrl+Alt+N'],
+  ['print', 'Print…', 'CmdOrCtrl+P'],
   ['clear-today', 'Clear Unpinned Tabs', 'CmdOrCtrl+Shift+K'],
   ['copy-markdown', 'Copy URL as Markdown', 'CmdOrCtrl+Alt+Shift+C'],
   ['paste-and-go', 'Open What’s on the Clipboard', 'CmdOrCtrl+Alt+V'],
@@ -1817,7 +1821,7 @@ function menuTemplate() {
     },
     {
       label: 'File',
-      submenu: [item('new-tab'), item('open-mini'), item('new-private-tab'), item('open-location'), item('reopen-tab'), { type: 'separator' }, item('close-tab')],
+      submenu: [item('new-tab'), item('open-mini'), item('new-private-tab'), item('open-location'), item('reopen-tab'), { type: 'separator' }, item('print'), { type: 'separator' }, item('close-tab')],
     },
     {
       label: 'Edit',

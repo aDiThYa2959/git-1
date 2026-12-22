@@ -1,5 +1,5 @@
 :root {
-  --bg: rgba(252, 251, 254, 0.97);
+  --bg: rgb(252, 251, 254);
   --text: #1d1b24;
   --text-2: rgba(29, 27, 36, 0.55);
   --sel: rgba(124, 108, 242, 0.14);
@@ -9,7 +9,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: rgba(36, 34, 42, 0.97);
+    --bg: rgb(36, 34, 42);
     --text: #f2f0f7;
     --text-2: rgba(242, 240, 247, 0.55);
     --sel: rgba(255, 255, 255, 0.09);

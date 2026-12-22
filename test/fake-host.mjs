@@ -154,7 +154,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     'win.ui': (a) => { D.windows.get(a.win).ui = a.view; }, 'win.info': (a) => { const w = D.windows.get(a.win); return { x: w.x, y: w.y, width: w.width, height: w.height, normal: { x: w.x, y: w.y, width: w.width, height: w.height }, full: w.full, minimized: false, zoomed: w.zoomed, visible: w.visible, number: w.id }; },
     'win.show': (a) => { const w = D.windows.get(a.win); w.visible = true; later(() => tell('win', { win: a.win, name: 'focus' })); }, 'win.hide': (a) => { D.windows.get(a.win).visible = false; }, 'win.focus': (a) => { later(() => tell('win', { win: a.win, name: 'focus' })); },
     'win.close': (a) => { later(() => { if (D.ask('win.close', { win: a.win })) { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); } }); },
-    'win.destroy': (a) => { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); },
+    'win.closeOther': () => false, 'win.destroy': (a) => { tell('win', { win: a.win, name: 'closed' }); D.windows.delete(a.win); },
     'win.full': (a) => { const w = D.windows.get(a.win); w.full = a.on; later(() => tell('win', { win: a.win, name: a.on ? 'enter-full-screen' : 'leave-full-screen' })); },
     'win.zoom': (a) => { D.windows.get(a.win).zoomed = !D.windows.get(a.win).zoomed; }, 'win.minimize': () => {}, 'win.restore': () => {}, 'win.vibrancy': (a) => { D.windows.get(a.win).vibrancy = a.on; }, 'win.color': (a) => { D.windows.get(a.win).color = a.color; }, 'win.buttons': (a) => { D.windows.get(a.win).buttons = a.on; }, 'win.edge': (a) => { D.windows.get(a.win).edge = a.on; },
     'ui.new': () => { D.views.set(++last, { id: last, kind: 'ui', sent: [] }); return last; },

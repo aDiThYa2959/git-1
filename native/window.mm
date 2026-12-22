@@ -396,6 +396,13 @@ void InstallWindowOps(void) {
   o[@"win.hide"] = ^id(Args *a) { DriftWindow *w = Win(a); if (w.window.styleMask & NSWindowStyleMaskFullScreen) [w.window toggleFullScreen:nil]; [w.window orderOut:nil]; [w tell:@"hide"]; return nil; };
   o[@"win.focus"] = ^id(Args *a) { [Win(a).window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; return nil; };
   o[@"win.close"] = ^id(Args *a) { DriftWindow *w = Win(a); dispatch_async(dispatch_get_main_queue(), ^{ if (!w.ended) [w.window performClose:nil]; }); return nil; };
+  // ⌘W in a window that isn't one of Drift's own (a sign-in pop-up): closes that, not a tab behind it.
+  o[@"win.closeOther"] = ^id(Args *a) {
+    NSWindow *k = NSApp.keyWindow;
+    if (!k || WindowOf(k) || k.sheetParent) return @NO;
+    [k performClose:nil];
+    return @YES;
+  };
   o[@"win.destroy"] = ^id(Args *a) {
     DriftWindow *w = Win(a);
     w.closing = YES;

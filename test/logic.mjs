@@ -207,7 +207,32 @@ const tests = {
     ok(D.cleared && !D.t.store().state.spaces.some(s => s.private), 'and its data is cleared');
   },
 };
+const separate = {
+  async 'brings sign-ins from an earlier Drift and from Arc'() {
+    const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path'); const { execFileSync } = await import('node:child_process');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'drift-move-'));
+    const drift = path.join(home, 'Library', 'Application Support', 'Drift');
+    fs.mkdirSync(drift, { recursive: true });
+    fs.writeFileSync(path.join(drift, 'state.json'), JSON.stringify(base()));
+    execFileSync('node', ['--no-warnings', new URL('./old-data.mjs', import.meta.url).pathname, drift, path.join(home, 'arc')]);
+    const D = startDrift({ home, env: { DRIFT_TEST_ARC_DIR: path.join(home, 'arc'), DRIFT_TEST_ARC_KEYCHAIN_PASSWORD: 'arc-test' }, dialogs: ['Bring', 'OK'] });
+    await D.wait(() => D.t.viewsEnabled(), 9000);
+    ok(D.cookies.filter(c => c.name === 'both').length === 2 && D.cookies.every(c => c.created > 1e12 && c.expires > Date.now()), 'cookies with their dates, for the engine to compare: ' + JSON.stringify(D.cookies[0]));
+    ok(D.cookies.find(c => c.name === 'work_arc') && D.cookies.find(c => c.name === 'secret').httpOnly, 'every profile, protected ones marked');
+    ok(D.passwords.length === 3 && D.passwords.find(p => p.username === 'me').password === 'pässword ✓', 'passwords: ' + D.passwords.map(p => p.username));
+    ok(D.asked.length === 2 && D.t.store().state.movedIn > 1, 'asked once: ' + D.asked[1].detail.replace(/\n/g, ' | '));
+    return D;
+  },
+};
 const only = process.argv[2];
+for (const [name, fn] of Object.entries(separate)) {
+  if (only && !name.includes(only)) continue;
+  const before = failed;
+  let D;
+  try { D = await fn(); } catch (e) { failed++; console.log('  ✗ ' + e.message); }
+  if (D) { const errors = D.errors.filter(e => !/offline/.test(e)); if (errors.length) { failed++; console.log('  ✗ errors: ' + errors.slice(0, 4).join('\n      ').slice(0, 1500)); } D.stop(); }
+  console.log(`${failed === before ? '✓' : '✗'} ${name}`);
+}
 for (const [name, fn] of Object.entries(tests)) {
   if (only && !name.includes(only)) continue;
   const D = startDrift({ state: base() });
