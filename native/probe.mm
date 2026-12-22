@@ -8,17 +8,17 @@
 #import "bridge.h"
 
 static uint64_t gWindow, gTab, gProfile;
-static void Call(ArdiaBridgeStatus (*fn)(uint64_t, const char *, char **), uint64_t id, NSDictionary *args) {
+static void Call(ArdiaBridgeStatus (*fn)(uint64_t, const char *, char **), uint64_t ident, NSDictionary *args) {
   NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:args options:0 error:nil] encoding:NSUTF8StringEncoding];
   char *out = nullptr;
-  ArdiaBridgeStatus s = fn(id, json.UTF8String, &out);
+  ArdiaBridgeStatus s = fn(ident, json.UTF8String, &out);
   fprintf(stderr, "OUT %s -> %d %s\n", json.UTF8String, s, out ? out : "");
   if (out) ardia_bridge_free(out);
 }
-static uint64_t Number(ArdiaBridgeStatus (*fn)(uint64_t, const char *, char **), uint64_t id, NSDictionary *args) {
+static uint64_t Number(ArdiaBridgeStatus (*fn)(uint64_t, const char *, char **), uint64_t ident, NSDictionary *args) {
   NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:args options:0 error:nil] encoding:NSUTF8StringEncoding];
   char *out = nullptr;
-  fn(id, json.UTF8String, &out);
+  fn(ident, json.UTF8String, &out);
   if (!out) return 0;
   id v = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:out length:strlen(out)] options:0 error:nil];
   ardia_bridge_free(out);
