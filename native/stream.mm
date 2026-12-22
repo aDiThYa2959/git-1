@@ -20,11 +20,12 @@ static NSString *const kFloat =
   @"const v = [...document.querySelectorAll('video')].filter(m => !m.paused && m.videoWidth && m.webkitSupportsPresentationMode && m.webkitSupportsPresentationMode('picture-in-picture'))"
    ".sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!v) return false; v.webkitSetPresentationMode(on ? 'picture-in-picture' : 'inline'); return on;";
 
-@interface StreamPage : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
+@interface StreamPage : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate>
 @property uint64_t page;
 @property(strong) WKWebView *web;
 @property(strong) NSMutableArray<NSWindow *> *popups;
 @property(copy) NSString *slept; // its address while asleep
+@property(strong) NSMapTable<WKDownload *, NSMutableDictionary *> *saving; // what Drift's list shows about each
 @end
 static NSMutableDictionary<NSNumber *, StreamPage *> *Pages(void) { static NSMutableDictionary *d = [NSMutableDictionary dictionary]; return d; }
 static NSUUID *StoreId(NSString *name) { // the same profile always gets the same store
@@ -112,7 +113,72 @@ static WKWebsiteDataStore *StoreFor(NSString *name) {
     [self tell:@"open" with:@{ @"url" : u.absoluteString, @"background" : @YES }];
     return decide(WKNavigationActionPolicyCancel);
   }
+  if (page && a.shouldPerformDownload) return decide(WKNavigationActionPolicyDownload);
   decide(page ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+  NSString *how = [r.response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)r.response valueForHTTPHeaderField:@"Content-Disposition"].lowercaseString : nil;
+  decide(!r.canShowMIMEType || [how hasPrefix:@"attachment"] ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyAllow);
+}
+// Files a page offers. They go through the same list and settings as Chromium's downloads.
+- (void)save:(WKDownload *)d {
+  static uint64_t last = 0;
+  if (!self.saving) self.saving = [NSMapTable strongToStrongObjectsMapTable];
+  d.delegate = self;
+  [self.saving setObject:[@{ @"id" : [NSString stringWithFormat:@"web%llu", ++last], @"startTime" : @(NSDate.date.timeIntervalSince1970 * 1000), @"url" : d.originalRequest.URL.absoluteString ?: @"" } mutableCopy] forKey:d];
+}
+- (void)tellAbout:(WKDownload *)d state:(NSString *)state {
+  NSMutableDictionary *about = [self.saving objectForKey:d];
+  if (!about) return;
+  about[@"state"] = state;
+  about[@"received"] = @(d.progress.completedUnitCount); about[@"total"] = @(MAX(0, d.progress.totalUnitCount));
+  [self tell:@"download" with:@{ @"about" : [about copy] }];
+  if (![state isEqual:@"downloading"]) [self.saving removeObjectForKey:d];
+}
+- (void)webView:(WKWebView *)w navigationAction:(WKNavigationAction *)a didBecomeDownload:(WKDownload *)d { [self save:d]; }
+- (void)webView:(WKWebView *)w navigationResponse:(WKNavigationResponse *)r didBecomeDownload:(WKDownload *)d { [self save:d]; }
+- (void)download:(WKDownload *)d decideDestinationUsingResponse:(NSURLResponse *)r suggestedFilename:(NSString *)name completionHandler:(void (^)(NSURL *))done {
+  NSDictionary *how = Ask(@"whereToSave", @{ @"page" : @(self.page) });
+  NSURL *folder = [NSURL fileURLWithPath:how[@"folder"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"]];
+  NSFileManager *fm = NSFileManager.defaultManager;
+  void (^to)(NSURL *) = ^(NSURL *u) {
+    NSMutableDictionary *about = [self.saving objectForKey:d];
+    about[@"filename"] = u.lastPathComponent ?: name;
+    if (u) about[@"path"] = u.path;
+    [self tellAbout:d state:u ? @"downloading" : @"cancelled"];
+    done(u);
+  };
+  if (how && ![how[@"ask"] boolValue]) { // straight into the folder, under a name that's still free
+    NSURL *u = [folder URLByAppendingPathComponent:name];
+    for (int n = 1; [fm fileExistsAtPath:u.path]; n++) u = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ (%d)%@", name.stringByDeletingPathExtension, n, name.pathExtension.length ? [@"." stringByAppendingString:name.pathExtension] : @""]];
+    return to(u);
+  }
+  NSSavePanel *p = [NSSavePanel savePanel];
+  p.nameFieldStringValue = name;
+  p.directoryURL = folder;
+  void (^chosen)(NSModalResponse) = ^(NSModalResponse r) {
+    NSURL *u = r == NSModalResponseOK ? p.URL : nil;
+    if (u) [fm trashItemAtURL:u resultingItemURL:nil error:nil]; // macOS has asked whether to replace it; WebKit wants the place empty
+    to(u);
+  };
+  if (self.web.window) [p beginSheetModalForWindow:self.web.window completionHandler:chosen]; else [p beginWithCompletionHandler:chosen];
+}
+- (void)downloadDidFinish:(WKDownload *)d {
+  NSString *path = [self.saving objectForKey:d][@"path"];
+  if (path) { // so that macOS checks a program before it's first opened, as with any download
+    NSMutableDictionary *from = [@{ (__bridge NSString *)kLSQuarantineTypeKey : (__bridge NSString *)kLSQuarantineTypeWebDownload, (__bridge NSString *)kLSQuarantineAgentNameKey : @"Drift" } mutableCopy];
+    if (self.web.URL) from[(__bridge NSString *)kLSQuarantineOriginURLKey] = self.web.URL;
+    [[NSURL fileURLWithPath:path] setResourceValue:from forKey:NSURLQuarantinePropertiesKey error:nil];
+  }
+  [self tellAbout:d state:@"finished"];
+}
+- (void)download:(WKDownload *)d didFailWithError:(NSError *)e resumeData:(NSData *)resume { [self tellAbout:d state:e.code == NSURLErrorCancelled ? @"cancelled" : @"failed"]; }
+- (void)webView:(WKWebView *)w runOpenPanelWithParameters:(WKOpenPanelParameters *)o initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))done {
+  NSOpenPanel *p = [NSOpenPanel openPanel];
+  p.canChooseFiles = YES;
+  p.canChooseDirectories = o.allowsDirectories;
+  p.allowsMultipleSelection = o.allowsMultipleSelection;
+  [p beginSheetModalForWindow:w.window completionHandler:^(NSModalResponse r) { done(r == NSModalResponseOK ? p.URLs : nil); }];
 }
 - (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)a windowFeatures:(WKWindowFeatures *)f {
   if (a.navigationType == WKNavigationTypeLinkActivated && !f.width) { [self tell:@"open" with:@{ @"url" : a.request.URL.absoluteString ?: @"", @"background" : @NO }]; return nil; }

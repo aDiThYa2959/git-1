@@ -62,10 +62,12 @@ function googleRefused(url) {
 // Services whose films and series are copy-protected. On a Mac they send their best picture only to
 // Apple's web engine, so Drift opens them in it (native/stream.mm).
 const VIDEO_SERVICES = ['netflix.com', 'primevideo.com', 'hotstar.com', 'jiohotstar.com', 'disneyplus.com', 'sonyliv.com',
-  'zee5.com', 'tv.apple.com', 'hbomax.com', 'max.com', 'hulu.com', 'peacocktv.com', 'paramountplus.com', 'crunchyroll.com', 'mubi.com'];
+  'zee5.com', 'tv.apple.com', 'hbomax.com', 'max.com', 'hulu.com', 'hulu.jp', 'peacocktv.com', 'paramountplus.com', 'crunchyroll.com', 'mubi.com',
+  'canalplus.com', 'osnplus.com', 'unext.jp', 'spotify.com', 'music.apple.com', 'anghami.com'];
 function isVideoService(url) {
   try {
     const u = new URL(url);
+    if (/^music\.amazon\.[a-z.]+$/.test(u.hostname) || /(^|\.)audible\.[a-z.]+$/.test(u.hostname)) return u.protocol === 'https:';
     if (/(^|\.)amazon\.[a-z.]+$/.test(u.hostname)) return /^\/(gp\/video|video)\//i.test(u.pathname + '/');
     return u.protocol === 'https:' && VIDEO_SERVICES.some(h => u.hostname === h || u.hostname.endsWith('.' + h));
   } catch { return false; }

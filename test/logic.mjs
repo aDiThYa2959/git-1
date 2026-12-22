@@ -153,6 +153,27 @@ const tests = {
     const one = D.t.views.get('t1').webContents; // a link from an ordinary page
     D.engineEvent('url', { tab: one.tab, url: 'https://www.primevideo.com/' });
     await D.wait(() => one.web);
+    // a file from a page in Safari's engine: the same settings, the same list
+    const how = D.ask('whereToSave', { page: one.page });
+    ok(how.ask === true && /Downloads$/.test(how.folder), 'asks where to save: ' + JSON.stringify(how));
+    const file = (state, more) => D.tell('web', { page: one.page, name: 'download', about: { id: 'web1', url: 'https://www.primevideo.com/terms.pdf', filename: 'terms.pdf', startTime: Date.now(), state, received: 5, total: 5, ...more } });
+    file('downloading', { path: D.dir + '/Downloads/terms.pdf' });
+    file('finished', { path: D.dir + '/Downloads/terms.pdf' });
+    ok(D.t.downloads().get('web1').state === 'completed' && D.toasts.includes('Downloaded terms.pdf'), 'in the list of downloads');
+  },
+  async 'a player that needs Safari’s engine'(D) {
+    const wc = D.t.views.get('t1').webContents;
+    const site = (url) => { D.engineEvent('url', { tab: wc.tab, url }); D.tabs.get(wc.tab).url = url; };
+    const denied = () => D.engineEvent('pageMessage', { tab: wc.tab, kind: 'drift-protected', json: '{}', frame: 'F', main: true, origin: 'https://course.example.org' });
+    site('https://learn.course.example.org/lesson/1');
+    D.dialogs.push('Not Now');
+    denied(); await D.settle(); denied(); await D.settle();
+    ok(D.asked.filter(a => /Safari/.test(a.message)).length === 1 && wc.tab, 'asked once, and it stays when you say so');
+    site('https://films.example.net/watch');
+    D.dialogs.push('Use Safari');
+    denied();
+    await D.wait(() => wc.web && D.views.get(wc.page).web?.url === 'https://films.example.net/watch');
+    ok(D.t.store().state.settings.safariEngineOn.join() === 'example.net', 'and remembered for the site');
   },
   async 'errors, retry'(D) {
     D.fail = (u) => u.includes('nowhere');

@@ -1091,6 +1091,7 @@ async function closePrivate() {
   if (ses) { try { await ses.clearStorageData(); await ses.clearCache(); await ses.clearAuthCache(); } catch { /* already empty */ } }
   privatePerms.clear();
   privateAdblockOff.clear();
+  privateSafariEngine.clear();
   toast('Private space closed. Its data was deleted.');
   changed();
 }
@@ -2517,6 +2518,8 @@ engine.Session.prepare = (s) => {
   s.op('setFlag', { flag: 'passwordsOffered', on: !s.isPrivate });
   downloads.apply(s);
   s.service('ac_downloads_list', {}).catch(() => {}); // starts the engine's reports about downloads
+  // Chrome and Arc come with a list of sites whose videos may start with sound; this engine has none.
+  for (const h of ['www', 'music']) s.service('ac_site_settings_set', { origin: `https://${h}.youtube.com`, type: 'sound', value: 'allow' }).catch(e => console.error('sound', e && e.message));
 };
 engine.on('service', ({ topic, json }) => {
   if (!topic.startsWith('downloads.')) return;
@@ -2779,6 +2782,7 @@ engine.hooks.message = async (wc, kind, d, { origin, frame, main }) => {
     if (!tid || !isWebUrl(d.url)) return;
     if (tid !== activeId() || space().split) openTab(d.url); else openTab(d.url, { split: true });
   } else if (kind === 'drift-media' && d) wc.heardMedia(d, frame);
+  else if (kind === 'drift-protected') offerSafariEngine(wc).catch(e => console.error('protected', e));
 };
 
 // The site wants a passkey Drift doesn't have. One on your phone or on a USB key works through
@@ -2929,6 +2933,10 @@ async function openDownload(id) {
 
 async function savePage() { const wc = activeWC(); if (wc && activeItem()) wc.savePage(); }
 
+// Files from a page in Safari's engine: the same settings and the same list.
+engine.hooks.whereToSave = () => { const { fixed, last } = downloads.folders(); const ask = S().settings.askWhereToSave !== false; return { ask, folder: ask ? last : fixed }; };
+engine.hooks.webDownload = (wc, about) => { if (about && about.id) downloads.note(wc.session, about); };
+
 // Streaming services open in Safari's engine, inside the same tab: Apple's copy protection is what
 // gets a Mac its best picture. You can switch any site over, or back to Chromium.
 function inSafariEngine(url) {
@@ -2936,19 +2944,42 @@ function inSafariEngine(url) {
   const k = siteKey(url);
   if (!k || !/^https:/i.test(url)) return false;
   if ((st.safariEngineOff || []).includes(k)) return false;
-  return compat.isVideoService(url) || (st.safariEngineOn || []).includes(k);
+  return compat.isVideoService(url) || (st.safariEngineOn || []).includes(k) || privateSafariEngine.has(k);
 }
+const privateSafariEngine = new Set(); // sites switched over from Private tabs (memory only)
 engine.hooks.webkitFor = (url) => !!store && inSafariEngine(url);
 function toggleSafariEngine(url, wc) {
   const st = S().settings;
   const k = siteKey(url);
   if (!/^https:/i.test(url)) return toast('Only secure (https) sites can use it');
   const on = !inSafariEngine(url);
-  st.safariEngineOn = (st.safariEngineOn || []).filter(x => x !== k).concat(on && !compat.isVideoService(url) ? k : []);
-  st.safariEngineOff = (st.safariEngineOff || []).filter(x => x !== k).concat(on ? [] : k);
+  if (wcIsPrivate(wc) && (on || privateSafariEngine.has(k))) { // leaves no trace
+    if (on) privateSafariEngine.add(k); else privateSafariEngine.delete(k);
+  } else {
+    st.safariEngineOn = (st.safariEngineOn || []).filter(x => x !== k).concat(on && !compat.isVideoService(url) ? k : []);
+    st.safariEngineOff = (st.safariEngineOff || []).filter(x => x !== k).concat(on ? [] : k);
+  }
   changed();
   toast(on ? `${k} now uses Safari’s video engine. You sign in there once.` : `${k} now uses Chromium`);
   wc.loadURL(url).catch(() => {});
+}
+
+// A player on this site needs a key system, which only Safari's engine has here (see page.js).
+const protectedAsked = new Set(); // sites, until Drift is closed
+async function offerSafariEngine(wc) {
+  const url = wc.getURL();
+  const k = siteKey(url);
+  const m = miniOf(wc);
+  if (!k || !/^https:/i.test(url) || inSafariEngine(url) || protectedAsked.has(k) || (S().settings.safariEngineOff || []).includes(k)) return;
+  if (!m && !attached.has(wcToTab.get(wc.id)) && !(preview && preview.view.webContents === wc)) return; // not on screen
+  protectedAsked.add(k);
+  const { response } = await dialog.showMessageBox(m ? m.win : win, {
+    type: 'info', buttons: ['Use Safari’s Engine', 'Not Now'], defaultId: 0, cancelId: 1,
+    message: 'Play this in Safari’s engine?',
+    detail: `This video or music is copy-protected, and Chromium can’t play it here. Drift can open ${k} with Safari’s engine instead, in this same tab. If you’re signed in there, you’ll sign in once more.`,
+  });
+  if (response !== 0 || wc.isDestroyed() || siteKey(wc.getURL()) !== k) return;
+  toggleSafariEngine(wc.getURL(), wc);
 }
 
 // ---------------------------------------------------------------------------

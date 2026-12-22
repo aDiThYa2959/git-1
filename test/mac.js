@@ -339,8 +339,27 @@
   });
   await step('real sites', async () => {
     await open('https://github.com/'); await sleep(2500); await shot('13-github');
-    await open('https://www.youtube.com/'); await sleep(3500); await shot('14-youtube');
+    await open('https://www.youtube.com/watch?v=aqz-KE-bpKQ'); // starts by itself, as in Arc
+    const playing = () => js('(() => { const v = document.querySelector("video"); if (!v) return null; const q = v.getVideoPlaybackQuality(); return { t: v.currentTime, paused: v.paused, muted: v.muted, size: v.videoWidth + "x" + v.videoHeight, dropped: q.droppedVideoFrames, all: q.totalVideoFrames, ad: !!document.querySelector(".ad-showing") }; })()');
+    const v = await until(async () => { const x = await playing(); return x && x.t > 1 && x; }, 'a YouTube video to start by itself', 12000);
+    ok(v && !v.paused && !v.muted, 'a YouTube video plays with sound: ' + JSON.stringify(v));
+    await js('document.querySelector("video").muted = true; const p = document.getElementById("movie_player"); p && p.setPlaybackQualityRange && p.setPlaybackQualityRange("hd2160", "hd2160")'.replace(/^/, '(() => { ') + ' })()');
+    await sleep(8000);
+    const w = await playing();
+    ok(w && w.size === '3840x2160' && w.t > 4, 'in 4K: ' + JSON.stringify(w));
+    await shot('14-youtube');
   });
+  await step('a protected film', async () => { // Bitmovin's public test of copy protection
+    answers.push('Use Safari');
+    await open('https://bitmovin.com/demos/drm');
+    const moved = await until(() => wc() && wc().web, 'Drift to offer Safari’s engine', 25000);
+    ok(!!moved, 'Drift offers Safari’s engine');
+    answers.length = 0;
+    const film = () => js('(() => { const v = [...document.querySelectorAll("video")].sort((a, b) => b.clientWidth - a.clientWidth)[0]; return v ? { t: v.currentTime, paused: v.paused, size: v.videoWidth + "x" + v.videoHeight, keys: !!(v.mediaKeys || v.webkitKeys), error: v.error && v.error.message } : null; })()');
+    const v = await until(async () => { const x = await film(); return x && x.t > 1 && x; }, 'the film to play', 30000);
+    ok(!!v, 'and it plays there: ' + JSON.stringify(v || await film()));
+    await shot('16-film');
+  }, 90000);
   // What each of Drift's processes uses: [name, share of one processor core, memory]
   const me = globalThis.__driftInfo.pid;
   const processes = async () => {

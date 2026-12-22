@@ -143,19 +143,57 @@
       });
     }
   }
+  // ---------------------------------------------------------------- protected video and music
+  // Players of protected films and songs need a key system. Google gives its own to few browsers:
+  // this engine says it has one, as Chrome would, and then can't start it. Safari's engine has one
+  // that works, so when a player you're looking at ends there, Drift offers to open the site in it.
+  function noticeProtected() {
+    const access = window.MediaKeySystemAccess && window.MediaKeySystemAccess.prototype;
+    const native = access && access.createMediaKeys;
+    if (!native) return false;
+    let told = false;
+    let denied = false;
+    const all = (what) => [...document.querySelectorAll(what)];
+    const check = (sure) => {
+      if (told || all('video, audio').some(m => !m.paused && m.currentTime > 0 && m.readyState > 1)) return; // it plays
+      if (!sure && !all('video').some(v => v.clientWidth >= 200 && v.clientHeight >= 100)) return;
+      told = true;
+      tell('drift-protected', {});
+    };
+    const refused = (clicked) => {
+      setTimeout(check, 2000, clicked);
+      if (denied) return;
+      denied = true;
+      document.addEventListener('click', (e) => { if (e.isTrusted && !told) setTimeout(check, 4000, false); }, true);
+    };
+    Object.defineProperty(access, 'createMediaKeys', {
+      ...Object.getOwnPropertyDescriptor(access, 'createMediaKeys'),
+      value: function createMediaKeys() {
+        const clicked = !!(navigator.userActivation && navigator.userActivation.isActive);
+        const keys = native.apply(this, arguments);
+        keys.then(undefined, () => refused(clicked));
+        return keys;
+      },
+    });
+    return true;
+  }
+
+  // This runs so early that the page doesn't have some features yet. It does by the time its first
+  // element arrives, which is still before any of its own scripts.
+  const early = (install) => {
+    const done = () => { try { return install() !== false; } catch { return false; } };
+    if (done()) return;
+    const first = new MutationObserver(() => { first.disconnect(); done(); });
+    first.observe(document, { childList: true });
+  };
+  if (secure) early(noticeProtected);
   if (top && secure) {
     const ask = (op, req) => new Promise((resolve) => {
       const id = Math.random().toString(36).slice(2);
       waiting.set(id, resolve);
       tell('drift-passkey', { id, op, req });
     });
-    // This runs so early that the page doesn't have the feature yet. It does by the time its first
-    // element arrives, which is still before any of its own scripts.
-    const install = () => { try { return passkeysInPage(ask) !== false; } catch { return false; } };
-    if (!install()) {
-      const first = new MutationObserver(() => { first.disconnect(); install(); });
-      first.observe(document, { childList: true });
-    }
+    early(() => passkeysInPage(ask));
   }
 
   return (kind, json) => {

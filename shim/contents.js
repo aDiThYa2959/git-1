@@ -352,6 +352,7 @@ at('willClose', (c) => {
   call('page.attach', { page: c.page, tab: 0 });
   if (hooks.pageClosed) hooks.pageClosed(c);
 });
+answer('whereToSave', () => (hooks.whereToSave ? hooks.whereToSave() : null));
 answer('contextMenuItems', (q) => { const c = byTab.get(q.tab); return c ? hooks.menuItems(c, q.on, q.value || '') : []; });
 
 // A page opened a tab or window itself. The tab already exists and is still connected to the
@@ -408,6 +409,7 @@ on('web', (e) => {
     case 'gone': return c.emit('render-process-gone', evt(), { reason: 'crashed' });
     case 'open': return hooks.pageOpened && hooks.pageOpened(c, null, { disposition: e.background ? 'background_tab' : 'foreground_tab', url: e.url, plain: true });
     case 'picture': return c.emit('picture', e.width, e.height);
+    case 'download': return hooks.webDownload && hooks.webDownload(c, e.about);
     default: return undefined;
   }
 });

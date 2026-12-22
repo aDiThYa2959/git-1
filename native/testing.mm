@@ -22,12 +22,19 @@ static void ClicksCountBehindOtherWindows(void) {
       if (Class c = NSClassFromString(name)) class_replaceMethod(c, @selector(acceptsFirstMouse:), imp_implementationWithBlock(^BOOL(id view, NSEvent *e) { return YES; }), types);
   });
 }
+// On your own Mac the test keeps out of your way: your pointer goes through its windows to whatever
+// lies under them, so you can't hit it by accident, and it can't get in between.
+static void HandsOff(void) {
+  if (!getenv("DRIFT_OWN_MAC")) return;
+  for (NSWindow *w in NSApp.windows) w.ignoresMouseEvents = YES;
+}
 static NSPoint At(DriftWindow *w, Args *a) { return [w.root convertPoint:NSMakePoint([a num:@"x"], [a num:@"y"]) toView:nil]; }
 
 void InstallTestOps(void) {
   auto o = Ops();
   o[@"test.click"] = ^id(Args *a) {
     ClicksCountBehindOtherWindows();
+    HandsOff();
     DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
     NSPoint p = At(w, a);
     NSEventModifierFlags f = Mods([a str:@"mods"]);
@@ -43,7 +50,13 @@ void InstallTestOps(void) {
   };
   o[@"test.key"] = ^id(Args *a) {
     DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
-    NSInteger to = [a flag:@"front"] && NSApp.keyWindow ? NSApp.keyWindow.windowNumber : w.window.windowNumber; // whichever has the keyboard
+    HandsOff();
+    NSInteger to = w.window.windowNumber;
+    if ([a flag:@"front"]) { // whichever has the keyboard, or would have it if Drift were in front
+      NSWindow *f = NSApp.keyWindow;
+      if (!f) for (NSWindow *x in NSApp.orderedWindows) if (x.visible && x.canBecomeKeyWindow && !x.sheetParent) { f = x; break; }
+      if (f) to = f.windowNumber;
+    }
     NSDictionary *named = @{ @"Enter" : @[ @"\r", @36 ], @"Escape" : @[ @"\x1b", @53 ], @"Tab" : @[ @"\t", @48 ], @"Backspace" : @[ @"\x7f", @51 ], @"Down" : @[ [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], @125 ] };
     NSDictionary *codes = @{ @"a" : @0, @"s" : @1, @"d" : @2, @"f" : @3, @"c" : @8, @"v" : @9, @"w" : @13, @"e" : @14, @"r" : @15, @"t" : @17, @"l" : @37, @"n" : @45, @"1" : @18, @"2" : @19, @"o" : @31, @"[" : @33, @"{" : @33, @"]" : @30 };
     NSEventModifierFlags f = Mods([a str:@"mods"]);
