@@ -29,6 +29,7 @@ mkdir -p "$new/Contents/Frameworks"
 tar -xJf "$work/engine.tar.xz" -C "$new/Contents/Frameworks"
 rm -f "$work/engine.tar.xz"
 chmod +x "$new/Contents/MacOS/Drift"
+chmod -R u+rwX,go+rX "$new" # macOS itself reads the icon
 bash "$new/Contents/Resources/alerts.sh" "$new" || die "The engine isn't what this version of Drift expects."
 xattr -cr "$new" 2>/dev/null || true
 codesign --force --deep --sign - "$new" >/dev/null 2>&1 || die "macOS couldn't sign the app."
