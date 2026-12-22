@@ -1,0 +1,28 @@
+name: Drift
+on:
+  push:
+    branches: [drift]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: drift
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .engine
+          key: engine-${{ hashFiles('engine/engine.lock') }}
+      - name: Build and test
+        run: bash scripts/ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: results
+          retention-days: 7

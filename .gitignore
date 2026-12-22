@@ -1,0 +1,7 @@
+.engine/
+build/
+out/
+node_modules/
+arc-data.json
+*.log
+.DS_Store
