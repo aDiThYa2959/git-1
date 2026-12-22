@@ -15,7 +15,7 @@ function formatBytes(n) {
 }
 const STATES = { complete: 'completed', completed: 'completed', cancelled: 'cancelled', canceled: 'cancelled', interrupted: 'interrupted', in_progress: 'progressing', inProgress: 'progressing' };
 
-function createDownloads({ app, settings, save, toast, changed, sessions }) {
+function createDownloads({ app, settings, save, toast, changed, sessions, keep }) {
   const list = []; // newest first: { id, name, url, path, state, received, total, started, session }
 
   function folders() {
@@ -26,6 +26,7 @@ function createDownloads({ app, settings, save, toast, changed, sessions }) {
   }
   // Tells the engine how you want downloads saved. When it asks, it starts in the folder used last.
   function apply(session) {
+    if (session.isPrivate) return Promise.resolve(); // goes by the ordinary profile's settings
     const ask = settings().askWhereToSave !== false;
     const { fixed, last } = folders();
     return session.service('ac_downloads_set_settings', { askWhereToSave: ask, folder: ask ? last : fixed }).catch((e) => console.error('downloads', e));
@@ -43,7 +44,16 @@ function createDownloads({ app, settings, save, toast, changed, sessions }) {
     }
     const was = d.state;
     Object.assign(d, { state, received: x.received || 0, total: x.total > 0 ? x.total : 0, dangerous: !!x.dangerous });
+    if (x.url) d.url = x.url;
     if (x.path && path.isAbsolute(x.path) && !/\.crdownload$/.test(x.path)) { d.path = x.path; d.name = path.basename(x.path); }
+    // When it doesn't ask where to save, the engine holds back files that could do harm (a program from
+    // a site you've never been to, or anything sent without encryption) until you say so.
+    if (d.dangerous && state === 'progressing') {
+      if (!d.asked) {
+        d.asked = 1;
+        keep(d).then((yes) => { d.kept = yes ? 1 : 0; return command(d.id, yes ? 'keep' : 'cancel'); }).catch(() => {});
+      } else if (d.kept && d.kept < 3) { d.kept++; command(d.id, 'keep').catch(() => {}); } // for both reasons
+    }
     if (!d.told && d.path && state === 'progressing') { d.told = true; toast(`Downloading ${d.name}…`); }
     if (state === 'completed' && was !== 'completed') {
       d.received = d.received || d.total;

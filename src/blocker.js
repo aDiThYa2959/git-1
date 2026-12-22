@@ -28,6 +28,13 @@ class Blocker {
       }
     }
   }
+  // For the tests: what it has loaded and stopped so far.
+  async status(session) {
+    return session.use(async (profile) => {
+      const page = await this.open(session, `chrome-extension://${this.loaded.get(profile)}/blank.html`);
+      try { return await this.evaluate(page, `(async () => { const ub = chrome.extension.getBackgroundPage().µBlock; return { ready: ub.readyToFilter, rules: ub.staticNetFilteringEngine.getFilterCount(), stopped: ub.requestStats.blockedCount, allowed: ub.requestStats.allowedCount }; })()`); } finally { this.close(page); }
+    });
+  }
   async ask(session, id, list) {
     const page = await this.open(session, `chrome-extension://${id}/blank.html`);
     try {

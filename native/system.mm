@@ -374,7 +374,7 @@ static void InstallRest(void) {
     };
   };
   o[@"app.quit"] = ^id(Args *a) { dispatch_async(dispatch_get_main_queue(), ^{ Tell(@"app.quitting", nil); [NSApp terminate:nil]; }); return nil; };
-  o[@"app.exit"] = ^id(Args *a) { exit((int)[a num:@"code"]); };
+  o[@"app.exit"] = ^id(Args *a) { fflush(NULL); _exit((int)[a num:@"code"]); }; // at once: the engine's own way out can wait for this very call
   o[@"app.focus"] = ^id(Args *a) { [NSApp activateIgnoringOtherApps:YES]; return nil; };
   o[@"app.isDefault"] = ^id(Args *a) {
     NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];

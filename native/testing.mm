@@ -31,6 +31,7 @@ void InstallTestOps(void) {
   };
   o[@"test.key"] = ^id(Args *a) {
     DriftWindow *w = WindowWithId((uint64_t)[a num:@"win"]);
+    NSInteger to = [a flag:@"front"] && NSApp.keyWindow ? NSApp.keyWindow.windowNumber : w.window.windowNumber; // whichever has the keyboard
     NSDictionary *named = @{ @"Enter" : @[ @"\r", @36 ], @"Escape" : @[ @"\x1b", @53 ], @"Tab" : @[ @"\t", @48 ], @"Backspace" : @[ @"\x7f", @51 ], @"Down" : @[ [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], @125 ] };
     NSDictionary *codes = @{ @"a" : @0, @"s" : @1, @"d" : @2, @"f" : @3, @"c" : @8, @"v" : @9, @"w" : @13, @"e" : @14, @"r" : @15, @"t" : @17, @"l" : @37, @"n" : @45, @"1" : @18, @"2" : @19, @"o" : @31, @"[" : @33, @"{" : @33, @"]" : @30 };
     NSEventModifierFlags f = Mods([a str:@"mods"]);
@@ -40,7 +41,7 @@ void InstallTestOps(void) {
     NSTimeInterval t = NSProcessInfo.processInfo.systemUptime;
     for (NSArray *k in keys)
       for (NSNumber *y in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
-        [NSApp postEvent:[NSEvent keyEventWithType:(NSEventType)y.unsignedIntegerValue location:NSZeroPoint modifierFlags:f timestamp:t += 0.01 windowNumber:w.window.windowNumber context:nil characters:k[0] charactersIgnoringModifiers:k[0] isARepeat:NO keyCode:[k[1] unsignedShortValue]] atStart:NO];
+        [NSApp postEvent:[NSEvent keyEventWithType:(NSEventType)y.unsignedIntegerValue location:NSZeroPoint modifierFlags:f timestamp:t += 0.01 windowNumber:to context:nil characters:k[0] charactersIgnoringModifiers:k[0] isARepeat:NO keyCode:[k[1] unsignedShortValue]] atStart:NO];
     return nil;
   };
   // Two fingers on the trackpad: `steps` movements of (dx, dy), then lifted.

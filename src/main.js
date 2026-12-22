@@ -1059,9 +1059,11 @@ function newProfileName() {
 // Private space (⌘⇧N): its tabs use an in-memory session, so cookies, logins and site data
 // vanish when you close it or quit. Nothing in it is added to history, the archive, saved
 // permissions or saved passwords, and the space itself is never written to disk.
+let cameFrom = null; // the space you were in before the private one
 function openPrivate() {
   let sp = S().spaces.find(x => x.private);
   if (!sp) {
+    cameFrom = S().activeSpaceId;
     sp = newSpace('Private', 0);
     Object.assign(sp, { private: true, profile: PRIVATE, icon: '🕶️', color: '#4a4658' });
     S().spaces.push(sp);
@@ -1079,7 +1081,7 @@ async function closePrivate() {
   sp.today.forEach(kill);
   const i = S().spaces.indexOf(sp);
   S().spaces.splice(i, 1);
-  if (S().activeSpaceId === sp.id) S().activeSpaceId = (S().spaces[Math.max(0, i - 1)] || S().spaces[0]).id;
+  if (S().activeSpaceId === sp.id) S().activeSpaceId = (store.space(cameFrom) || S().spaces[Math.max(0, i - 1)] || S().spaces[0]).id;
   const ses = sessions.get(PRIVATE);
   if (ses) { try { await ses.clearStorageData(); await ses.clearCache(); await ses.clearAuthCache(); } catch { /* already empty */ } }
   privatePerms.clear();
@@ -2568,7 +2570,7 @@ const blockerWants = (s) => ({
   sites: [...new Set([
     ...(S().settings.adblockOffSites || []),
     ...compat.VIDEO_SERVICES.filter(h => !(S().settings.adblockOnSites || []).includes(h)),
-    ...(s.isPrivate ? privateAdblockOff : []),
+    ...privateAdblockOff,
   ])],
 });
 function makeBlocker() {
@@ -2591,7 +2593,8 @@ function makeBlocker() {
   });
   return blocker;
 }
-function startBlocker(s) { return makeBlocker().add(s, blockerWants(s)).catch(e => { console.error('Ad blocker unavailable:', e && e.message); return false; }); }
+// The private space needs none of its own: the ordinary profile's looks after its pages too.
+function startBlocker(s) { if (s.isPrivate) s = sessionFor('Default'); return makeBlocker().add(s, blockerWants(s)).catch(e => { console.error('Ad blocker unavailable:', e && e.message); return false; }); }
 let blockerTimer = null;
 function updateBlocker() { // several changes in a row are sent as one
   clearTimeout(blockerTimer);
@@ -3242,7 +3245,8 @@ function cursorInside(width) {
   const b = win.getContentBounds();
   return c.x >= b.x - 2 && c.x <= b.x + width && c.y >= b.y - 2 && c.y <= b.y + b.height + 2;
 }
-ipcMain.handle('cursor-in-sidebar', (e, width) => fromOurUi(e) && cursorInside(Number(width) || 0));
+ipcMain.handle('cursor-in-sidebar', (e, width) => fromOurUi(e) && (pretendInside || cursorInside(Number(width) || 0)));
+let pretendInside = false; // for the tests, which have no pointer
 
 ipcMain.on('preview', (e, op) => {
   if (!preview || e.sender !== preview.chrome.webContents) return;
@@ -3338,6 +3342,10 @@ if (!app.requestSingleInstanceLock()) {
     store = new Store(app.getPath('userData'));
     downloads = createDownloads({
       app, settings: () => S().settings, save: () => store.save(), toast, changed: () => changed({ persist: false }), sessions: () => [...sessions.values()],
+      keep: async (d) => (await dialog.showMessageBox(win, {
+        type: 'warning', buttons: ['Keep', 'Discard'], defaultId: 0, cancelId: 1, message: `Keep “${d.name}”?`,
+        detail: `Files of this kind can harm your Mac. Keep it if you trust ${siteIcons.hostOf(d.url) || 'the site it came from'}.`,
+      })).response === 0,
     });
     vault = new Vault(app.getPath('userData'));
     vaultReady = vault.init();
@@ -3393,5 +3401,5 @@ module.exports.__test = {
   store: () => store, win: () => win, palette: () => palette, views, asleep, live, attached, viewsEnabled: () => viewsEnabled, downloads: () => downloads, loginStore: () => loginStore, blocker: () => blocker,
   setBattery: (b) => { onBattery = b; changed({ persist: false }); }, openPrivate, closePrivate, isPrivateTab, openPreview, closePreview, keepPreview, preview: () => preview, openMini, keepMini, minis,
   passkeys: () => passkeys, setVerify: (f) => { pkVerify = f; }, stepSwitcher, commitSwitcher, switcher: () => switcher, playing, floating, toggleMedia, mediaSummary, switchSpace,
-  toggleSiteAdblock, updateBlocker, resetSite, fillIcons, menuTemplate, deleteItem, togglePin, inSafariEngine, activeWC, activeItem, space, engine, electron: require('electron'),
+  pointAtSidebar: (v) => { pretendInside = v; }, makeBlocker, toggleSiteAdblock, updateBlocker, resetSite, fillIcons, menuTemplate, deleteItem, togglePin, inSafariEngine, activeWC, activeItem, space, engine, electron: require('electron'),
 };

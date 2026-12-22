@@ -352,6 +352,7 @@ static void WatchSwipes(void) {
       NSView *hit = w ? [w.window.contentView.superview hitTest:e.locationInWindow] : nil;
       while (hit && ![hit isKindOfClass:DriftUI.class] && ![hit isKindOfClass:DriftPage.class]) hit = hit.superview;
       if ([hit isKindOfClass:DriftUI.class] && (DriftUI *)hit == w.ui) { state = 1; view = w.ui.ident; dx = dy = 0; }
+      if (Launch.test) Log(@"swipe began at %@ over %@: %d", NSStringFromPoint(e.locationInWindow), hit.className ?: @"nothing", state);
     }
     if (state == 0 || state == 3) return e;
     DriftUI *ui = (DriftUI *)ViewWithId(view);
