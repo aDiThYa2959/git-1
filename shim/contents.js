@@ -129,6 +129,8 @@ class TabContents extends Contents {
   _start() {
     if (this.tab || this.web || this.gone || !this.want) return;
     if (!this.session.alive()) { this.session.load().then(() => this._start(), (e) => this._settle(e)); return; }
+    const wait = hooks.beforePages && hooks.beforePages(this.session);
+    if (wait) { wait.then(() => this._start()); return; }
     const { url } = this.want;
     this.want = null;
     TabContents.making++;

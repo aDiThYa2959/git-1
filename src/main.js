@@ -2424,7 +2424,7 @@ async function moveIn({ again = false } = {}) {
   store.saveNow();
   await dialog.showMessageBox(win, { type: 'info', message: 'Your sign-ins are in Drift', detail: lines.join('\n') });
 }
-const blockerReady = async (profile) => { const s = sessionFor(profile); await s.load(); return s.blockerReady; };
+const blockerReady = async (profile) => { const s = sessionFor(profile); await s.load(); return engine.hooks.beforePages(s); };
 
 // Arc's logins only fill gaps: the engine never replaces a cookie by an older one, and a site you
 // reset here is left alone.
@@ -2513,12 +2513,10 @@ function setupSession(ses, isPrivate = false) {
 
 // What every profile gets as soon as the engine has it ready.
 engine.Session.prepare = (s) => {
-  const st = S().settings;
   s.op('setFlag', { flag: 'preloadPages', on: false }); // no loading pages you haven't opened: it costs power
   s.op('setFlag', { flag: 'passwordsOffered', on: !s.isPrivate });
   downloads.apply(s);
   s.service('ac_downloads_list', {}).catch(() => {}); // starts the engine's reports about downloads
-  s.blockerReady = st.adblock ? startBlocker(s) : null;
 };
 engine.on('service', ({ topic, json }) => {
   if (!topic.startsWith('downloads.')) return;
@@ -2605,10 +2603,20 @@ function makeBlocker() {
 }
 // The private space needs none of its own: the ordinary profile's looks after its pages too.
 function startBlocker(s) { if (s.isPrivate) s = sessionFor('Default'); return makeBlocker().add(s, blockerWants(s)).catch(e => { console.error('Ad blocker unavailable:', e && e.message); return false; }); }
+// It takes memory in every profile it runs in, so it's only started where there's a page to show.
+// That page waits for it, two and a half seconds at most.
+engine.hooks.beforePages = (s) => {
+  if (!S().settings.adblock) return null;
+  const at = s.isPrivate ? sessionFor('Default') : s;
+  if (at.guarded && at.guarded === at.alive()) return null;
+  at.guarding = at.guarding || Promise.race([startBlocker(at), new Promise(r => setTimeout(r, 2500))]).then(() => { at.guarded = at.alive(); at.guarding = null; });
+  return at.guarding;
+};
+const showsPages = (s) => s.guarded === s.profile || [...views.values()].some(v => v.webContents.session === s || (s === sessions.get('Default') && v.webContents.session.isPrivate));
 let blockerTimer = null;
 function updateBlocker() { // several changes in a row are sent as one
   clearTimeout(blockerTimer);
-  return new Promise((resolve) => { blockerTimer = setTimeout(() => { Promise.all([...sessions.values()].filter(s => s.alive()).map(startBlocker)).then(resolve); }, 50); }); // the others hear it when they're next loaded
+  return new Promise((resolve) => { blockerTimer = setTimeout(() => { Promise.all([...sessions.values()].filter(s => !s.isPrivate && s.alive() && showsPages(s)).map(s => startBlocker(s).then(() => { s.guarded = s.alive(); }))).then(resolve); }, 50); }); // the others hear it when they're next loaded
 }
 async function setupAdblock() { if (S().settings.adblock || blocker) await updateBlocker(); }
 

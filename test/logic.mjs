@@ -98,6 +98,15 @@ const tests = {
     await D.wait(() => D.uboList && D.uboList.saved);
     ok(D.uboList.lines.includes('netflix.com') && D.uboList.lines.includes('about-scheme'), 'streaming sites are left alone');
     ok(![...D.tabs.values()].some(x => x.url.startsWith('chrome-extension')), 'its page is closed again');
+    const started = () => D.blockerStarts;
+    await D.t.loginStore().refresh();
+    await D.settle();
+    ok(started() === 1, 'it only runs where there are pages: ' + started());
+    D.act({ type: 'switch-space', id: 's2' });
+    await D.wait(() => D.t.views.get('w1') && D.t.views.get('w1').webContents.tab);
+    ok(started() === 2, 'and is there before a profile’s first page: ' + started());
+    D.act({ type: 'switch-space', id: 's1' });
+    await D.settle();
     D.t.toggleSiteAdblock('https://news.example.org/x');
     await D.wait(() => D.uboList.lines.includes('example.org'));
     D.t.runCommand('toggle-adblock');

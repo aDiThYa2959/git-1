@@ -81,7 +81,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
       if (['close', 'setActedFullScreen', 'setActiveProfile', 'prepareProfile'].includes(a.op)) return null;
       throw new Error('no window op ' + a.op);
     },
-    profile: (a) => { if (a.op === 'loadComponentExtension') return 'ublockid'; if (a.op === 'setFlag') return null; if (a.op === 'info') return { directory: 'x' }; throw new Error('no profile op ' + a.op); },
+    profile: (a) => { if (a.op === 'loadComponentExtension') { D.blockerStarts = (D.blockerStarts || 0) + 1; return 'ublockid'; } if (a.op === 'setFlag') return null; if (a.op === 'info') return { directory: 'x' }; throw new Error('no profile op ' + a.op); },
     engine: (a) => { (D.engineCalls = D.engineCalls || []).push(a); if (a.op === 'setPageScript') D.pageScript = a.script; return null; },
   };
   const engineLater = {

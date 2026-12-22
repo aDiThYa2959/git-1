@@ -317,7 +317,7 @@
       if (!r) return false;
       const b = pane(); H.call('test.click', { win: win(), x: b.x + r.x, y: b.y + r.y }); await sleep(900); return true;
     };
-    answers.push('Add Extension');
+    answers.length = 0; answers.push('Add Extension');
     say('the store sees: ' + await js(`JSON.stringify({ api: typeof chrome !== 'undefined' && Object.keys(chrome), ws: typeof chrome !== 'undefined' && chrome.webstorePrivate && Object.keys(chrome.webstorePrivate) })`));
     
     say('pressed: ' + await press('/^Add to /')); await sleep(1500); await shot('19-add');
