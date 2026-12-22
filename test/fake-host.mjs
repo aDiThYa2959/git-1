@@ -16,7 +16,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
   if (state) fs.writeFileSync(path.join(userData, 'state.json'), JSON.stringify(state));
   for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
 
-  const D = { dir, userData, logs: [], errors: [], windows: new Map(), views: new Map(), tabs: new Map(), pages: new Map(), clipboard: '', dialogs: [...dialogs], asked: [], menus: [], pick: null, services: [], passwords: [], cookies: [], uboList: null, toasts: [], sent: [], dark: false, battery: false, pageScript: null, holds: new Set() };
+  const D = { dir, userData, logs: [], errors: [], windows: new Map(), views: new Map(), tabs: new Map(), pages: new Map(), clipboard: '', dialogs: [...dialogs], asked: [], menus: [], pick: null, services: [], passwords: [], cookies: [], uboList: null, toasts: [], sent: [], dark: false, battery: false, pageScript: null, holds: new Set(), listens: new Map() /* tab → would it really stop you from closing it? */ };
   let last = 100;
   const timers = new Map();
   const ctx = vm.createContext({});
@@ -64,7 +64,8 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
     noteShown: (t, a) => { t.shown = a.shown; },
     setMuted: (t, a) => { t.muted = a.muted; engineEvent('audio', { tab: t.id, audible: !!t.audible, muted: t.muted }); },
     setZoom: (t, a) => { t.zoom = a.factor; },
-    sleepIfUnused: (t) => { if (D.holds.has(t.id)) return [3]; t.discarded = true; later(() => engineEvent('discarded', { tab: t.id, discarded: true })); return []; },
+    sleepIfUnused: (t) => { if (D.holds.has(t.id)) return [27]; if (D.listens.has(t.id)) return [13, 101]; t.discarded = true; later(() => engineEvent('discarded', { tab: t.id, discarded: true })); return []; },
+    discard: (t) => { t.discarded = true; later(() => engineEvent('discarded', { tab: t.id, discarded: true })); return true; },
     wakeIfSleeping: (t) => { const was = t.discarded; t.discarded = false; return was; },
     popupFeatures: () => ({ width: 500 }), openPopupWindow: (t) => { t.popup = true; return true; },
     callFrame: (t, a) => { (t.answers = t.answers || []).push({ ...a, data: JSON.parse(a.json) }); }, callPage: (t, a) => { (t.answers = t.answers || []).push({ ...a, data: JSON.parse(a.json) }); },
@@ -98,7 +99,8 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
         const chrome = { extension: { getBackgroundPage: () => ({ µBlock: ub }) }, webRequest: { handlerBehaviorChanged: (r) => r() } };
         return new Promise((resolve) => { new Function('post', 'chrome', a.code)((kind, json) => resolve({ json }), chrome); });
       }
-      return new Promise((resolve) => { new Function('post', 'document', 'navigator', a.code)((kind, json) => resolve({ json }), { querySelectorAll: () => [] }, {}); });
+      const doc = { querySelectorAll: () => [], createEvent: () => ({ initEvent() {}, returnValue: '', defaultPrevented: false }) };
+      return new Promise((resolve) => { new Function('post', 'document', 'navigator', 'dispatchEvent', a.code)((kind, json) => resolve({ json }), doc, {}, (e) => { if (D.listens.get(t.id)) e.returnValue = 'Changes may not be saved'; }); });
     },
   };
   const services = {
@@ -126,7 +128,7 @@ export function startDrift({ state, files = {}, dialogs = [], env = {}, home } =
   const ops = {
     ...engine,
     'app.info': () => ({ version: '1.0.0', chrome: '159.0.8154.112', pid: 1, argv: ['drift'], env: { DRIFT_TEST_ARC_DIR: path.join(dir, 'no-arc'), ...env }, execPath: '/x/Drift', resources: path.join(root, 'build', 'resources'), bundle: '/x/Drift.app', home: dir, temp: os.tmpdir() + '/', userData, downloads: path.join(dir, 'Downloads'), desktop: dir, macos: 'Version 26.0', test: true }),
-    'app.home': () => null, 'app.quit': () => { D.quit = true; }, 'app.focus': () => null, 'app.setDefault': (a) => { D.madeDefault = a.scheme; },
+    'app.home': () => null, 'notify.allow': () => { D.notify = true; return true; }, 'app.quit': () => { D.quit = true; }, 'app.focus': () => null, 'app.setDefault': (a) => { D.madeDefault = a.scheme; },
     log: (a) => { D.logs.push(`${a.level}: ${a.text}`); if (a.level === 'error') D.errors.push(a.text); },
     'timer.start': (a) => { const f = () => { if (!a.every) timers.delete(a.id); tell('timer', { id: a.id }); }; timers.set(a.id, a.every ? setInterval(f, a.ms) : setTimeout(f, a.ms)); if (a.ms > 60000) timers.get(a.id).unref(); },
     'timer.stop': (a) => { clearTimeout(timers.get(a.id)); clearInterval(timers.get(a.id)); timers.delete(a.id); },

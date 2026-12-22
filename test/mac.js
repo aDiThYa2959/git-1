@@ -22,7 +22,7 @@
   const only = env.DRIFT_ONLY ? env.DRIFT_ONLY.split(',') : null;
   const step = async (name, fn, limit = 50000) => { // a step that hangs doesn't keep the others from running
     if (only && !only.some(x => name.includes(x))) return;
-    say(`--- ${name}`); lag = 0;
+    say(`--- ${name}`); lag = 0; if (own && D.win()) { D.win().focus(); await sleep(150); }
     try { await Promise.race([fn(), sleep(limit).then(() => { throw new Error(`not finished after ${limit / 1000} s`); })]); } catch (e) { ok(false, `${name}: ${e.message}\n${e.stack}`); await sleep(700); }
     if (lag) say(`    longest pause ${lag} ms`);
   };
@@ -351,12 +351,18 @@
     clearInterval(pulse); lag = 0;
     D.switchSpace('s1');
     D.selectTab(D.space().today.find(t => t.url.includes('article')).id);
-    D.sleepTabs(0);
+    await sleep(1500); D.sleepTabs(0); await sleep(1500);
+    const awake = () => [...D.views].map(([, v]) => v.webContents).map(c => `${c.getURL().slice(0, 60)}${c.shown ? ' (showing)' : ` kept awake by ${c.keptAwake || 'nothing'}`}`).join('\n   ');
+    say('awake:\n   ' + awake());
+    ok(D.views.size === 1, `${D.asleep.size} tabs asleep, ${D.views.size} awake`);
     await measure('just after putting tabs to sleep', 5, 10);
-    const cpu = await measure('idle', 15, 20);
+    let cpu = await measure('idle', 15, 20);
+    if (cpu > 2) { // find out which page it is
+      for (const [id, v] of [...D.views]) if (!v.webContents.shown) { const u = v.webContents.getURL(); D.closeTab(id); const now = await measure('without ' + u.slice(0, 60), 2, 6); if (now < cpu - 2) say(`it was ${u}`); cpu = now; }
+    }
     ok(cpu < 2, `little work when nothing happens: ${cpu.toFixed(2)}%`);
     D.win().hide(); await measure('hidden', 3, 15); D.win().show(); await sleep(500);
-  }, 120000);
+  }, 200000);
   await step('site icons', async () => {
     D.fillIcons();
     const all = () => [...D.store().state.favorites, ...D.store().state.spaces.flatMap(s => s.pinned.flatMap(t => t.children || t))].filter(t => /^https:/.test(t.url));

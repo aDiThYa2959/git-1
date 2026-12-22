@@ -78,6 +78,21 @@ const tests = {
     D.t.sleepTabs(0);
     D.t.closeTab('t1');
     ok(!D.tabs.has(t) && !D.t.asleep.has('t1'), 'closing a sleeping tab frees it');
+    // YouTube and the like listen for being closed; only a page that would really stop you stays awake
+    const w = D.t.views.get('t2').webContents.tab;
+    D.t.openTab('https://other.example.com/');
+    await D.wait(() => !D.t.attached.has('t2'));
+    D.listens.set(w, true);
+    D.t.sleepTabs(0);
+    await D.settle();
+    ok(D.t.views.has('t2') && !D.tabs.get(w).discarded, 'unsaved changes keep it awake');
+    D.listens.set(w, false);
+    D.t.sleepTabs(0);
+    await D.wait(() => D.t.asleep.has('t2'));
+    ok(D.tabs.get(w).discarded && !D.t.views.has('t2'), 'otherwise it sleeps');
+    D.act({ type: 'select', id: 't2' });
+    await D.wait(() => D.t.attached.has('t2'));
+    ok(!D.tabs.get(w).discarded, 'and wakes');
   },
   async 'ad blocker'(D) {
     await D.wait(() => D.uboList && D.uboList.saved);
@@ -156,6 +171,10 @@ const tests = {
     D.engineEvent('permissionRequest', { tab: D.t.views.get('t1').webContents.tab, request: { id: 'q1', origin: 'https://one.example.com/', permissions: ['camera', 'microphone'] } });
     await D.wait(() => D.engineCalls.some(c => c.op === 'resolvePermission'));
     const c = D.engineCalls.find(x => x.op === 'resolvePermission');
+    ok(!D.notify, 'macOS isn’t asked about notifications yet');
+    D.dialogs.push('Allow');
+    D.engineEvent('permissionRequest', { tab: D.t.views.get('t1').webContents.tab, request: { id: 'q2', origin: 'https://one.example.com/', permissions: ['notifications'] } });
+    await D.wait(() => D.notify);
     ok(c.result === 'allow' && c.remember && D.asked[0].message === 'one.example.com wants to use your camera and microphone', D.asked[0].message);
   },
   async 'window and shortcuts'(D) {

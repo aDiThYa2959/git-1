@@ -24,14 +24,16 @@ xcrun clang++ -arch arm64 -mmacosx-version-min=14.0 "${objs[@]}" -lsqlite3 -lobj
   -framework IOKit -framework LocalAuthentication -framework Security -framework SystemConfiguration \
   -Wl,-exported_symbol,__mh_execute_header -o "$app/Contents/MacOS/Drift"
 strip -x "$app/Contents/MacOS/Drift" 2>/dev/null || true
+xcrun clang -O2 -arch arm64 -mmacosx-version-min=14.0 native/alerts.c -o "$app/Contents/Resources/alerts"
 cp -R build/resources/ "$app/Contents/Resources/"
 cp -R build/ublock "$app/Contents/Resources/ublock"
 cp assets/icon.icns "$app/Contents/Resources/icon.icns"
 cp engine/README.md "$app/Contents/Resources/Credits and licences.md"
-[ -f scripts/update.sh ] && cp scripts/update.sh "$app/Contents/Resources/update.sh"
+cp scripts/update.sh scripts/alerts.sh "$app/Contents/Resources/"
 printf '{"version":"%s","engineTag":"%s","engineDate":"%s","chromium":"%s"}\n' "$version" "$tag" "${date:-}" "$chromium" > "$app/Contents/Resources/build.json"
 sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/${GITHUB_RUN_NUMBER:-1}/" native/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 cp -cR "$fw" "$app/Contents/Frameworks/" 2>/dev/null || cp -R "$fw" "$app/Contents/Frameworks/"
+bash scripts/alerts.sh "$app"
 codesign --force --deep --sign - "$app" 2>&1 | tail -1
 du -sh "$app" "$app/Contents/MacOS" "$app/Contents/Resources" | sed 's/^/  /'

@@ -1,6 +1,7 @@
 // Starts the Chromium engine and connects it to Drift's logic.
 #import "drift.h"
 #include <dlfcn.h>
+#include <objc/runtime.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string>
@@ -138,6 +139,35 @@ static char *Answered(void *, const char *json) {
   }
 }
 
+@interface NSObject (DriftNotifications) // from UserNotifications, which the engine brings along
++ (id)currentNotificationCenter;
+- (void)requestAuthorizationWithOptions:(NSUInteger)options completionHandler:(void (^)(BOOL granted, NSError *error))done;
+@end
+// The engine asks macOS for permission to send notifications as soon as it runs. Drift waits with
+// that until you allow the first site to.
+static BOOL gMayNotify;
+static void (*gAsk)(id, SEL, NSUInteger, void (^)(BOOL, NSError *));
+static void AskWhenNeeded(id center, SEL cmd, NSUInteger options, void (^done)(BOOL, NSError *)) {
+  if (gMayNotify) return gAsk(center, cmd, options, done);
+  if (done) dispatch_async(dispatch_get_main_queue(), ^{ done(NO, nil); });
+}
+static NSString *NotifyMark(void) { return [gDataDir stringByAppendingPathComponent:@"notifications-on"]; }
+static void HoldNotifications(void) {
+  gMayNotify = [NSFileManager.defaultManager fileExistsAtPath:NotifyMark()];
+  if (gMayNotify) setenv("DRIFT_NOTIFY", "1", 1); // for the helper, see alerts.c
+  Class c = NSClassFromString(@"UNUserNotificationCenter");
+  Method m = c ? class_getInstanceMethod(c, @selector(requestAuthorizationWithOptions:completionHandler:)) : NULL;
+  if (m) gAsk = (void (*)(id, SEL, NSUInteger, void (^)(BOOL, NSError *)))method_setImplementation(m, (IMP)AskWhenNeeded);
+}
+static void AllowNotifications(void) {
+  if (gMayNotify) return;
+  gMayNotify = YES;
+  setenv("DRIFT_NOTIFY", "1", 1);
+  [NSData.data writeToFile:NotifyMark() atomically:YES];
+  id center = [NSClassFromString(@"UNUserNotificationCenter") performSelector:@selector(currentNotificationCenter)];
+  if (center && gAsk) gAsk(center, @selector(requestAuthorizationWithOptions:completionHandler:), 7 /* badge, sound, alert */, ^(BOOL, NSError *) {});
+}
+
 // Before the engine starts for the very first time: what sites saved in Arc (or, without Arc, in the
 // earlier Drift), so sites that keep you signed in that way, or keep data for offline use, still
 // have it. It's copied on this Mac, and macOS shares the space until something changes.
@@ -205,6 +235,7 @@ int main(int argc, const char **argv) {
     void *lib = dlopen(fw.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     if (!lib) { Log(@"the engine is missing: %s", dlerror()); NSAlert *a = [NSAlert new]; a.messageText = @"Drift’s engine is missing"; a.informativeText = @"Run the installer again to put it back."; [a runModal]; return 2; }
     gEngine = lib;
+    HoldNotifications();
     if (SinkFn sink = (SinkFn)dlsym(lib, "ac_engine_set_event_sink")) {
       static auto heard = [](void *, const char *topic, const char *json) {
         NSString *t = @(topic ?: ""), *j = @(json ?: "null");
@@ -227,6 +258,7 @@ int main(int argc, const char **argv) {
       NSData *p = [[a str:@"password"] dataUsingEncoding:NSUTF8StringEncoding];
       return @(ardia_bridge_tab_password((uint64_t)[a num:@"tab"], [a str:@"action"].UTF8String, [a str:@"username"].UTF8String, (const uint8_t *)p.bytes, p.length) == ARDIA_BRIDGE_OK);
     };
+    o[@"notify.allow"] = ^id(Args *a) { if (!gTest) AllowNotifications(); return @(gAsk != NULL); };
     o[@"app.home"] = ^id(Args *a) { gHome = (uint64_t)[a num:@"window"]; return nil; };
 
     ArdiaBridgeHost host = {};

@@ -55,6 +55,7 @@ while [ "$(date +%s)" -lt $stop ]; do
   plutil -replace CFBundleIdentifier -string app.drift.browser.test "$a/Contents/Info.plist"
   plutil -replace CFBundleDisplayName -string "Drift Test" "$a/Contents/Info.plist"
   plutil -remove CFBundleURLTypes "$a/Contents/Info.plist"; plutil -remove CFBundleDocumentTypes "$a/Contents/Info.plist"
+  bash "$a/Contents/Resources/alerts.sh" "$a" > "results/$v/alerts.log" 2>&1
   chmod +x "$a/Contents/MacOS/Drift"; xattr -cr "$a" 2>/dev/null
   codesign --force --deep --sign - "$a" > "results/$v/sign.log" 2>&1 || { echo sign > "results/$v/failed"; continue; }
   cp -R seed/main "$w/data-mac"; cp -R seed/movein "$w/data-movein"; cp -R seed/arc "$w/arc"

@@ -406,11 +406,15 @@ function sleepTabs(overrideMinutes) {
     if (wc.isCurrentlyAudible() || (media && Date.now() - media < MEDIA_GRACE) || wc.isDevToolsOpened() || fullscreenId === id) continue;
     // The engine has the last word: it keeps a page awake if typed text, a call, a download or
     // anything else would be lost.
-    if (!wc.sleep(0)) continue;
-    const profile = viewProfile.get(id);
-    asleep.set(id, { view: v, profile });
-    dropView(id);
-    slept++;
+    const park = () => { asleep.set(id, { view: v, profile: viewProfile.get(id) }); dropView(id); };
+    const done = wc.sleep(0);
+    if (done === true) { park(); slept++; }
+    else if (done) {
+      done.then((ok) => {
+        if (!ok) return;
+        if (views.get(id) === v && !attached.has(id)) { park(); changed({ persist: false }); } else if (!wc.isDestroyed()) wc.wake();
+      });
+    }
   }
   if (slept) changed({ persist: false });
   return slept;
@@ -1657,6 +1661,7 @@ function runCommand(id) {
       if (isPrivateTab(it.id)) privatePerms.set(origin + '|notifications', true); // memory only
       else sitePerms()[origin + '|notifications'] = true;
       if (wc) wc.session.service('ac_site_settings_set', { origin, type: 'notifications', value: 'allow' }).catch(e => console.error('notifications', e));
+      engine.call('notify.allow', {});
       toast(`Notifications allowed for ${prettyUrl(it.url)}`); changed();
       if (wc) wc.reload();
       return;
@@ -2483,6 +2488,7 @@ function setupSession(ses, isPrivate = false) {
     if (!ASK[permission]) return cb(false, false);
     const origin = originOf(details.requestingUrl || wc.getURL());
     const key = origin + '|' + permission;
+    if (permission === 'notifications') { const say = cb; cb = (yes, keep) => { if (yes) engine.call('notify.allow', {}); say(yes, keep); }; } // now macOS may ask too
     if (origin && perms.has(key)) { noteMedia(wc, permission, !!perms.get(key)); return cb(!!perms.get(key)); }
     let what = ASK[permission];
     if (permission === 'media') {

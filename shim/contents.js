@@ -70,6 +70,12 @@ class UiContents extends Contents {
 const pages = { // what differs between Chromium and WebKit, by name
   goBack: 'goBack', goForward: 'goForward', reload: 'reload', reloadIgnoringCache: 'reloadIgnoringCache', stop: 'stop',
 };
+// Reasons to keep a page awake that don't count when it isn't on screen (the engine's
+// CannotDiscardReason): it may send notifications, it's the front tab of a hidden window, it's
+// pinned, it changes its own title or icon.
+const SOFT = new Set([13, 22, 23, 25]);
+const ASKS = 101; // it listens for being closed
+const WOULD_ASK = `(() => { const e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true); dispatchEvent(e); return e.defaultPrevented || !!e.returnValue; })()`;
 class TabContents extends Contents {
   constructor(session) {
     super();
@@ -172,15 +178,22 @@ class TabContents extends Contents {
   _hide() { this.shown = false; if (this.tab) this.op('noteShown', { shown: false }); }
   // Puts the page to sleep: its process ends, its address, history and scroll position stay.
   // The engine refuses when something would be lost (typed text, a call, sound, a download…).
+  // True or false, or a promise of it when the page itself has to be asked.
   sleep(minutes) {
     if (this.gone || this.shown) return false;
     if (this.web) return !this.s.audible && !!call('web.sleep', { page: this.page });
     if (!this.tab) return false;
-    const kept = this.op('sleepIfUnused', { seconds: Math.max(0, minutes * 60) });
+    const kept = this.op('sleepIfUnused', { seconds: Math.max(0, minutes * 60) }) || [];
+    this.keptAwake = kept;
     this.asleep = !!(this.op('info') || {}).discarded;
-    if (!this.asleep && kept && kept.length) this.keptAwake = kept;
-    return this.asleep;
+    if (this.asleep || !kept.length || kept.some(why => !SOFT.has(why) && why !== ASKS)) return this.asleep;
+    if (!kept.includes(ASKS)) return this._discard();
+    // YouTube, GitHub and many others want to hear before they're closed, nearly always just to tidy
+    // up. Only the ones that would really stop you ("changes may not be saved") stay awake.
+    return Promise.race([this.executeJavaScript(WOULD_ASK), new Promise(r => setTimeout(() => r(true), 3000))])
+      .then((asks) => (asks === false && !this.gone && !this.shown && this.tab ? this._discard() : false), () => false);
   }
+  _discard() { this.op('discard'); this.asleep = !!(this.op('info') || {}).discarded; if (this.asleep) this.keptAwake = []; return this.asleep; }
   wake() { this.asleep = false; if (this.tab) this.op('wakeIfSleeping'); else if (this.web) call('web.wake', { page: this.page }); }
 
   // -------------------------------- everyday things
