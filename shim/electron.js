@@ -27,8 +27,10 @@ class App extends EventEmitter {
   setAsDefaultProtocolClient(scheme) { call('app.setDefault', { scheme }); return true; }
 }
 const app = new App();
-const ready = start('engine', { op: 'loadProfile', directory: 'Default' }).then(({ profile }) => { profiles.set('Default', profile); defaultLoaded(); })
-  .then(() => (info.test ? new Promise(r => setTimeout(r, 1)) : undefined)); // a test's script is read right after this one
+// The profile is let go again if nothing uses it by the end of the same moment, so the window has to be
+// made straight away. (A test's script is read right after this one, hence its head start.)
+const ready = (info.test ? new Promise(r => setTimeout(r, 1)) : Promise.resolve()).then(() => start('engine', { op: 'loadProfile', directory: 'Default' }))
+  .then(({ profile }) => { profiles.set('Default', profile); defaultLoaded(); });
 on('app.activate', () => app.emit('activate'));
 on('engine.reopen', () => app.emit('activate'));
 on('app.quitting', () => app.emit('before-quit', evt()));
@@ -72,10 +74,14 @@ class Session extends EventEmitter {
   get ready() { return this.load(); }
   async _load() {
     await ready;
-    if (this.isPrivate) this.profile = (await start('profile', { profile: profiles.get('Default'), op: 'offTheRecord' })).profile;
-    else if (this.folder === 'Default') this.profile = profiles.get('Default');
-    else this.profile = (await start('engine', { op: 'loadProfile', directory: this.folder })).profile;
+    if (this.folder === 'Default' || this.isPrivate) this.profile = profiles.get('Default');
+    if (!this.alive()) {
+      this.profile = (await start('engine', { op: 'loadProfile', directory: this.folder || 'Default' })).profile;
+      if (this.folder === 'Default' || this.isPrivate) { profiles.set('Default', this.profile); defaultLoaded(); }
+    }
+    if (this.isPrivate) this.profile = (await start('profile', { profile: this.profile, op: 'offTheRecord' })).profile;
     this._hold();
+    if (!this.alive()) throw new Error('the profile didn’t load'); // and don't go round in circles
     if (Session.prepare) Session.prepare(this);
     return this.profile;
   }

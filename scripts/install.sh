@@ -48,7 +48,11 @@ fi
 # The version before this one goes to the Trash, not away for good.
 if [ -d "$dest/Drift.app" ]; then
   old="$HOME/.Trash/Drift (before $(date '+%Y-%m-%d %H.%M')).app"
-  mv "$dest/Drift.app" "$old" 2>/dev/null || die "Couldn't move the old Drift to the Trash. Move $dest/Drift.app there yourself, then run this again."
+  mv "$dest/Drift.app" "$old" 2>/dev/null || { # Terminal isn't always allowed to use the Trash
+    mkdir -p "$data"; old="$data/Drift before $(date '+%Y-%m-%d %H.%M').app.old"
+    mv "$dest/Drift.app" "$old" 2>/dev/null || die "Couldn't move the old Drift away. Drag $dest/Drift.app to the Trash yourself, then run this again."
+    echo "  The Drift you had is kept in: $old"
+  }
 fi
 mv "$new" "$dest/Drift.app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/Drift.app" >/dev/null 2>&1 || true

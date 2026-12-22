@@ -58,7 +58,8 @@
     await key('t', 'cmd');
     await until(() => pal('document.activeElement && document.activeElement.id'), 'the command bar');
     await type('welcome');
-    await sleep(400);
+    await until(async () => (await pal(`document.querySelector('input')?.value`)) === 'welcome', 'all of the typed text', 3000);
+    await sleep(250);
     await shot('02-palette');
     const v = await pal(`document.querySelector('input')?.value`);
     ok(v === 'welcome', 'typed text arrived: ' + v);
@@ -311,6 +312,21 @@
     await open('https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh'); await sleep(3500);
     say('store page: ' + String(await js(`[...document.querySelectorAll('button')].map(b => b.innerText.trim()).filter(Boolean).join(' | ')`)).slice(0, 300));
     await shot('15-store');
+    const press = async (re) => {
+      const r = await js(`(() => { const b = [...document.querySelectorAll('button')].find(b => ${re}.test(b.innerText.trim())); if (!b) return null; const r = b.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; for (let e, n = 0; n < 20 && (e = document.elementFromPoint(x, y)) && !b.contains(e) && !e.contains(b); n++) e.remove(); return { x, y }; })()`); // Google's own "Switch to Chrome?" lies over it
+      if (!r) return false;
+      const b = pane(); H.call('test.click', { win: win(), x: b.x + r.x, y: b.y + r.y }); await sleep(900); return true;
+    };
+    answers.push('Add Extension');
+    say('the store sees: ' + await js(`JSON.stringify({ api: typeof chrome !== 'undefined' && Object.keys(chrome), ws: typeof chrome !== 'undefined' && chrome.webstorePrivate && Object.keys(chrome.webstorePrivate) })`));
+    
+    say('pressed: ' + await press('/^Add to /')); await sleep(1500); await shot('19-add');
+    say('now says: ' + String(await js(`[...document.querySelectorAll('button, [role=alert], [role=dialog]')].map(b => b.innerText.trim()).filter(Boolean).join(' | ')`)).slice(0, 400));
+    const list = async () => (await D.sessionFor('Default').service('ac_extensions_list', {})).extensions || [];
+    const x = await until(async () => (await list()).find(e => /uBlock Origin Lite/.test(e.name)), 'the extension to be added', 20000);
+    ok(!!x, 'an extension from the Chrome Web Store: ' + (x && `${x.name} ${x.version}`));
+    if (x) { await D.sessionFor('Default').service('ac_extensions_uninstall', { id: x.id }).catch(e => say(e.message)); await sleep(800); ok(!(await list()).some(e => e.id === x.id), 'and removed again'); }
+    answers.length = 0;
   });
   if (!own) await step('dark mode', async () => {
     await H.start('proc.run', { file: '/usr/bin/osascript', args: ['-e', 'tell application "System Events" to tell appearance preferences to set dark mode to true'], timeout: 8000 }).catch(() => {});
@@ -354,7 +370,8 @@
     await sleep(1500); D.sleepTabs(0); await sleep(1500);
     const awake = () => [...D.views].map(([, v]) => v.webContents).map(c => `${c.getURL().slice(0, 60)}${c.shown ? ' (showing)' : ` kept awake by ${c.keptAwake || 'nothing'}`}`).join('\n   ');
     say('awake:\n   ' + awake());
-    ok(D.views.size === 1, `${D.asleep.size} tabs asleep, ${D.views.size} awake`);
+    const typed = [...D.views].filter(([, v]) => (v.webContents.keptAwake || []).some(w => w === 26 || w === 27)).length; // half-filled forms stay as they are
+    ok(D.views.size - typed === 1, `${D.asleep.size} tabs asleep, ${D.views.size} awake${typed ? ` (${typed} with something typed in)` : ''}`);
     await measure('just after putting tabs to sleep', 5, 10);
     let cpu = await measure('idle', 15, 20);
     if (cpu > 2) { // find out which page it is

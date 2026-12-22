@@ -2369,15 +2369,16 @@ async function importOnLaunch() {
     store.saveNow();
     fs.unlinkSync(file);
     changed();
-    const more = arcFile ? ['Bring Logins Too', 'Not Now'] : ['Done'];
+    const used = [...new Set(['Default', ...seed.data.spaces.map(x => x.profile || 'Default')])];
+    const ask = arcFile && used.some(p => !askedLogins.has(p)); // not if that was settled a moment ago
+    const more = ask ? ['Bring Logins Too', 'Not Now'] : ['Done'];
     const { response } = await dialog.showMessageBox(win, {
       type: 'info', buttons: more, defaultId: 0, cancelId: more.length - 1, message: 'Your Arc data is in Drift',
-      detail: report.join('\n') + (arcFile
+      detail: report.join('\n') + (arcFile && !ask ? '' : arcFile
         ? '\n\nArc’s logins and saved passwords are still on this Mac. To bring them over, macOS will ask to let “security” use “Arc Safe Storage”: enter your Mac password and click Allow.'
         : '\n\nArc’s own folder isn’t on this Mac any more, so history, logins and saved passwords couldn’t be brought over.'),
     });
-    if (arcFile && response === 0) {
-      const used = [...new Set(['Default', ...seed.data.spaces.map(x => x.profile || 'Default')])];
+    if (ask && response === 0) {
       const lines = await importArcLogins(arcFile, [...new Set([...arc.listProfiles(arcFile), ...used])], used);
       dialog.showMessageBox(win, { type: 'info', message: 'Logins from Arc', detail: lines.join('\n') });
       const wc = activeWC();
@@ -2392,6 +2393,7 @@ async function importOnLaunch() {
 
 // The first time this version opens: your sign-ins from the earlier Drift and from Arc, before any
 // page loads. macOS asks for each one's key. It can be run again from the command bar.
+const askedLogins = new Set(); // profiles whose Arc logins you were asked about since Drift opened
 async function moveIn({ again = false } = {}) {
   const st = S();
   if (st.movedIn && !again) return;
@@ -2405,6 +2407,7 @@ async function moveIn({ again = false } = {}) {
     message: `Bring your sign-ins from ${from.join(' and ')}?`,
     detail: `This keeps you signed in to your sites and brings your saved passwords. Nothing leaves this Mac.\n\nmacOS will ask for your Mac’s password ${from.length > 1 ? 'twice, once for each' : 'once'}. Click Always Allow.`,
   });
+  if (arcFile) profiles.forEach(p => askedLogins.add(p));
   if (response !== 0) { st.movedIn = Date.now(); store.save(); if (!again) toast('You can do this later: “Bring Sign-Ins From Arc and the Earlier Drift”'); return; }
   toast('Bringing your sign-ins over…');
   const lines = [];
@@ -3086,7 +3089,7 @@ engine.on('engine.extensionInstallPrompt', ({ prompt }) => {
   dialog.showMessageBox(win, {
     type: 'question', message: prompt.title || `Add “${prompt.name || 'this extension'}”?`, buttons: ['Cancel', 'Add Extension'], defaultId: 1, cancelId: 0,
     detail: what.length ? 'It can:\n' + what.map(x => '• ' + x).join('\n') : prompt.message || '',
-  }).then(({ response }) => { engine.op('resolveExtensionInstall', { requestId: String(prompt.id || prompt.requestId || ''), accepted: response === 1 }); if (response === 1) { toast('Extension added'); setTimeout(readExtensions, 3000); } });
+  }).then(({ response }) => { engine.op('resolveExtensionInstall', { requestId: String(prompt.requestId || '') /* `id` is the extension's */, accepted: response === 1 }); if (response === 1) { toast('Extension added'); setTimeout(readExtensions, 3000); } });
 });
 engine.on('engine.extensionInstallFailed', ({ message }) => { dialog.showMessageBox(win, { type: 'error', message: 'Couldn’t add that extension', detail: message || '' }); });
 
